@@ -3,15 +3,19 @@
 
 My home lab, built from scratch with Ansible and Docker: hardened, tested on a VM first, and rebuildable with one command.
 
-**Status:** Week 9 of 12. A `base` role hardens SSH (keys only, no root login), turns on a deny-by-default UFW firewall, installs security updates automatically and sets the hostname and timezone. A `docker` role installs Docker Engine from Docker's signed repository with container log rotation, and creates the network the reverse proxy shares with the services behind it. A `portainer` role runs Portainer CE 2.45.4 LTS from a pinned image, with no published ports. A `dns_host` role frees port 53, places Unbound's config and opens Pi-hole's firewall ports. A `portainer_stacks` role creates Portainer's admin account, its Git source and the stacks through Portainer's API, with the passwords from Vault. Portainer deploys two app stacks straight from this repo and redeploys them when `main` changes: Pi-hole + Unbound with DNSSEC validation, and Nginx Proxy Manager. The admin UIs are reached only through NPM, at `https://<name>.home.arpa`, with certificates from a private CA built by `playbooks/pki.yml`. A `backup` role archives the Docker volumes that hold state every night, and a disaster-recovery drill proved they restore. `ansible-lint` checks every push and pull request in GitHub Actions. Secrets are encrypted with Ansible Vault.
+**Status:** v2.0.0, in production since 28 Nov 2026: the ThinkPad 11e runs this repo and is the home network's DNS and DHCP server. Next: WireGuard remote access (Week 11, v2.1.0).
+
+A `base` role hardens SSH (keys only, no root login), turns on a deny-by-default UFW firewall, installs security updates automatically and sets the hostname and timezone. A `docker` role installs Docker Engine from Docker's signed repository with container log rotation, and creates the network the reverse proxy shares with the services behind it. A `portainer` role runs Portainer CE 2.45.4 LTS from a pinned image, with no published ports. A `dns_host` role frees port 53, places Unbound's config and opens Pi-hole's firewall ports. A `portainer_stacks` role creates Portainer's admin account, its Git source and the stacks through Portainer's API, with the passwords from Vault. Portainer deploys two app stacks straight from this repo and redeploys them when `main` changes: Pi-hole + Unbound with DNSSEC validation, and Nginx Proxy Manager. The admin UIs are reached only through NPM, at `https://<name>.home.arpa`, with certificates from a private CA built by `playbooks/pki.yml`. A `backup` role archives the Docker volumes that hold state every night, and a disaster-recovery drill proved they restore. `ansible-lint` checks every push and pull request in GitHub Actions. Secrets are encrypted with Ansible Vault.
 
 **Bare Ubuntu to working DNS in about 2 minutes, with one command:** from a fresh Ubuntu Server install, `ansible-playbook playbooks/site.yml` took 2 m 05 s on the test VM to bring up Pi-hole, Unbound, Nginx Proxy Manager and Portainer, with no clicks in Portainer. The only manual step left is NPM's three proxy hosts, about 3 minutes.
 
 **Lose the server, get it back in about 5 minutes:** in a disaster-recovery drill, the test VM went from a bare Ubuntu install to DNS answering with its restored blocklists in **5 m 13 s** (target: 10 minutes), with nothing lost ([results](docs/runbooks/disaster-recovery.md)).
 
-## What this will build
+**Moved into production without taking the internet down:** on 28 Nov 2026, v1 was replaced in a 74-minute cutover. The gateway handed out addresses while the ThinkPad was wiped and rebuilt, so the household kept its internet throughout. DNS with the household's blocklists was back **24 m 13 s** after the build started: over the 10-minute target, because of two manual steps, both since fixed in the runbook ([cutover runbook and log](docs/runbooks/cutover.md#execution-log), [what the miss means](docs/runbooks/disaster-recovery.md#the-production-cutover-2026-11-28)).
 
-One Ubuntu Server 26.04 LTS host (a ThinkPad 11e) running:
+## What this builds
+
+One Ubuntu Server 26.04 LTS host (a ThinkPad 11e, kept running with its lid closed) running:
 
 | Service | Purpose |
 | --- | --- |
@@ -116,12 +120,12 @@ The `backup` role ([ADR 0008](docs/adr/0008-backups.md)) backs up state, not con
 - [x] Week 7: Nginx Proxy Manager, local names and HTTPS from a private CA ([build log](docs/build-log/week-07.md), [ADR 0005](docs/adr/0005-private-ca.md))
 - [x] Week 8: Portainer automated through its API: admin, Git source and stacks with no clicks, bare Ubuntu to working DNS in about 5 minutes ([build log](docs/build-log/week-08.md), [ADR 0006](docs/adr/0006-portainer-admin-setup-token.md))
 - [x] Week 9: Nightly backups, `ansible-lint` in CI and a disaster-recovery drill: RTO 5 m 13 s ([build log](docs/build-log/week-09.md), [ADR 0008](docs/adr/0008-backups.md))
-- [ ] Week 10: Production cutover (v2.0.0)
+- [x] Week 10: Production cutover, v2.0.0: the ThinkPad runs v2 for the whole home network ([build log](docs/build-log/week-10.md), [cutover runbook](docs/runbooks/cutover.md))
 - [ ] Week 11: WireGuard remote access (v2.1.0)
 
 ## v1 → v2
 
-v1 ran the same services on the same ThinkPad, but much of it was set up by hand and Ansible only controlled part of the host. v2 starts over so that code owns everything, each change is tested on a VM first, and the whole server can be rebuilt with one command. v1 is archived as `homelab-iac-v1`.
+v1 ran the same services on the same ThinkPad, but much of it was set up by hand and Ansible only controlled part of the host. v2 starts over so that code owns everything, each change is tested on a VM first, and the whole server can be rebuilt with one command. v2 replaced v1 on 28 Nov 2026; v1's disk was wiped, and its repo is archived as `homelab-iac-v1`.
 
 ## License
 

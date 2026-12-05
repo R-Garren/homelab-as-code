@@ -16,9 +16,9 @@ ansible-playbook playbooks/site.yml
 - Ansible reads the vault password from `~/.ansible/vault_pass.txt` (set in `ansible.cfg`, mode `600`, never in the repo). Without that file, every run fails.
 - `git config core.hooksPath scripts/hooks` turns on a `pre-commit` hook that refuses to commit a `vault.yml` that isn't encrypted. Run it once in every clone.
 
-Hosts and variables live in `inventories/test/` (the default in `ansible.cfg`) and `inventories/prod/`, which is used only when named: `ansible-playbook -i inventories/prod playbooks/site.yml`. The two differ only in variables: the address, the user, DHCP and the secrets. Each role's settings and their defaults are in [`roles/base/`](../roles/base/README.md), [`roles/docker/`](../roles/docker/README.md), [`roles/dns_host/`](../roles/dns_host/README.md), [`roles/portainer/`](../roles/portainer/README.md), [`roles/portainer_stacks/`](../roles/portainer_stacks/README.md) and [`roles/backup/`](../roles/backup/README.md). `playbooks/site.yml` is one play that applies all six roles in that order. The order matters: `dns_host` must run before `portainer` (see its README).
+Hosts and variables live in `inventories/test/` (the default in `ansible.cfg`) and `inventories/prod/`, which is used only when named: `ansible-playbook -i inventories/prod playbooks/site.yml`. The two differ only in variables: the address, the user, DHCP and the secrets. Each role's settings and their defaults are in [`roles/base/`](../roles/base/README.md), [`roles/docker/`](../roles/docker/README.md), [`roles/dns_host/`](../roles/dns_host/README.md), [`roles/wireguard_host/`](../roles/wireguard_host/README.md), [`roles/portainer/`](../roles/portainer/README.md), [`roles/portainer_stacks/`](../roles/portainer_stacks/README.md) and [`roles/backup/`](../roles/backup/README.md). `playbooks/site.yml` is one play that applies all seven roles in that order. The order matters: `dns_host` must run before `portainer` (see its README).
 
-Each inventory's vault file needs four secrets, with different values in test and prod: `vault_ansible_become_password`, `vault_portainer_setup_token` (a long random value, for example from `openssl rand -hex 32`), `vault_portainer_admin_password` (at least 12 characters) and `vault_pihole_password`.
+Each inventory's vault file needs five secrets, with different values in test and prod: `vault_ansible_become_password`, `vault_portainer_setup_token` (a long random value, for example from `openssl rand -hex 32`), `vault_portainer_admin_password` (at least 12 characters), `vault_pihole_password` and `vault_wg_server_private_key` (the WireGuard server's private key; see [Remote access](#remote-access-wireguard)).
 
 Run one part of the `base` role with tags: `updates`, `packages`, `system`, `ssh` or `firewall`. For example, `ansible-playbook playbooks/site.yml --tags firewall`. Preview any run with `--check --diff`.
 
@@ -28,7 +28,7 @@ The `portainer_stacks` role ([ADR 0006](adr/0006-portainer-admin-setup-token.md)
 
 1. **The admin account** (`admin`), with the setup token and password from Vault, seconds after Portainer's first start.
 2. **The Git source** for this repo, polling `main` every 5 minutes.
-3. **The stacks** in `portainer_stacks_list`: `dns` (`stacks/dns/compose.yaml`, with `PIHOLE_PASSWORD` from Vault and `HOMELAB_IP` from the inventory's `ansible_host`) and `proxy` (`stacks/proxy/compose.yaml`). In production the `dns` stack also gets `PIHOLE_DHCP_ACTIVE: "true"` and the DHCP scope (`PIHOLE_DHCP_START`, `PIHOLE_DHCP_END`, `PIHOLE_DHCP_ROUTER`, `PIHOLE_DHCP_LEASE_TIME`). They're unset on the test VM, so DHCP stays off there.
+3. **The stacks** in `portainer_stacks_list`: `dns` (`stacks/dns/compose.yaml`, with `PIHOLE_PASSWORD` from Vault and `HOMELAB_IP` from the inventory's `ansible_host`), `proxy` (`stacks/proxy/compose.yaml`) and `vpn` (`stacks/vpn/compose.yaml`). In production the `dns` stack also gets `PIHOLE_DHCP_ACTIVE: "true"` and the DHCP scope (`PIHOLE_DHCP_START`, `PIHOLE_DHCP_END`, `PIHOLE_DHCP_ROUTER`, `PIHOLE_DHCP_LEASE_TIME`). They're unset on the test VM, so DHCP stays off there.
 
 After that, a push to `main` that changes a compose file is redeployed by Portainer on its next poll. Pi-hole answers `npm.home.arpa`, `pihole.home.arpa` and `portainer.home.arpa` with `HOMELAB_IP`. The role never updates a stack that already exists, so changing a stack's environment variables is still done in Portainer.
 
@@ -46,6 +46,24 @@ After that, a push to `main` that changes a compose file is redeployed by Portai
    | `portainer.home.arpa` | `https://portainer:9443`, websockets on |
 
 NPM's proxy hosts live in its own database, not in this repo; that gap is explained in ADR 0005. Since Week 9 they're in the nightly backup, so a rebuild can restore them instead of clicking them in again.
+
+### Remote access (WireGuard)
+
+A phone reaches the LAN and uses Pi-hole from anywhere through a WireGuard tunnel ([ADR 0009](adr/0009-wireguard-remote-access.md)). The `wireguard_host` role writes `/opt/homelab/wireguard/wg0.conf` from Vault and `vars.yml`; the `vpn` stack runs it.
+
+1. **Make the server key** on the control node (`sudo apt install --no-install-recommends wireguard-tools`) and add it to the inventory's vault file as `vault_wg_server_private_key`, without printing it:
+
+   ```bash
+   V=inventories/<env>/group_vars/all/vault.yml; K=/dev/shm/wg-server.key
+   (umask 077; wg genkey > "$K"); wg pubkey < "$K"
+   { ansible-vault view "$V" | sed -e '$a\'; printf 'vault_wg_server_private_key: "%s"\n' "$(cat "$K")"; } | ansible-vault encrypt --output "$V.new"
+   ansible-vault view "$V.new" | grep -o '^vault_[a-z_]*'   # five names, no values
+   mv -f "$V.new" "$V"; shred -u "$K"
+   ```
+
+2. **Set the public values** in the inventory's `vars.yml`: `wireguard_host_private_key: "{{ vault_wg_server_private_key }}"`, `wireguard_host_public_key` (printed by `wg pubkey` above) and `wireguard_host_peers` (one entry per phone).
+3. **Forward UDP 51820** on the router to the server. That's the only port open to the internet.
+4. **Add each phone** with the [WireGuard runbook](runbooks/wireguard.md#add-a-phone). The phone makes its own key pair; only its public key goes in `vars.yml`.
 
 ### Backups and recovery
 

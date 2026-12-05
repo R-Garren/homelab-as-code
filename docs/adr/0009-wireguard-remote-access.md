@@ -99,8 +99,8 @@ Following [ADR 0003](0003-ansible-owns-host-portainer-owns-apps.md):
 - **If the server is down, the phone loses DNS while the tunnel is on,** because every lookup goes home. Turn the tunnel off to get the phone's normal DNS back.
 - **Docker-published ports bypass UFW.** 51820/udp is reachable on the LAN whatever UFW says; the gateway's single port forward decides what the internet can reach, and WireGuard's keys decide who gets in.
 
-## To confirm on the test VM
+## Confirmed on the test VM (5 Dec 2026)
 
-- Which source address Pi-hole sees for VPN clients, and whether its listening mode and UFW let them through (the Week 11 research item).
-- That `docker stop` takes `wg0` and its NAT rule down cleanly, and a redeploy brings them back.
-- The reload command for the role's handler.
+- **Pi-hole sees VPN clients as `172.21.0.2`,** the container's fixed address on the `vpn_default` network (172.21.0.0/24). Pi-hole's listening mode is `LOCAL` on both servers, which accepts it because that network is directly connected to the host, and UFW already allows 53 from anywhere.
+- **`docker stop` is clean:** `wg-quick down` removes `wg0` and the `wg_nat` table, both of which only ever existed inside the container. Portainer's **Pull and redeploy** brings them back.
+- **The handler's reload command is `wg syncconf wg0 <(wg-quick strip wg0)`.** It works because the stack mounts the **folder**, so the container sees each new `wg0.conf` Ansible writes. Unbound's `pi-hole.conf` is mounted as a single file, so it keeps showing the old copy after Ansible replaces the file, and still needs a container restart.

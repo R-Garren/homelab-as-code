@@ -1,6 +1,6 @@
 # WireGuard runbook
 
-How to look after the remote-access tunnel from [ADR 0009](../adr/0009-wireguard-remote-access.md). Adding and revoking a phone are added here once the `wireguard_host` role and the `vpn` stack are built.
+How to look after the remote-access tunnel from [ADR 0009](../adr/0009-wireguard-remote-access.md): adding and revoking a phone, and finding out why a tunnel won't connect. The server side is the `wireguard_host` role (writes `wg0.conf`) and the `vpn` stack (runs it).
 
 The phone reaches the house at the home's public IPv4 address, UDP port 51820. That address isn't in this repo; it lives only in the WireGuard app on each phone.
 
@@ -38,10 +38,55 @@ This asks an outside service which IPv4 address your requests come from, which i
 | The phone's network allows UDP | Try on cellular data with Wi-Fi off. Some hotel, school and work Wi-Fi blocks VPNs | Use cellular, or another network |
 | The port forward still exists | BGW320 → **Firewall** → **NAT/Gaming**: one entry, "*WireGuard", UDP 51820 → the server | Recreate it. A gateway factory reset or replacement loses it |
 | The container is healthy | `ssh homelab-prod 'docker ps --filter name=wireguard --format "{{.Names}} {{.Status}}"'` shows `(healthy)` | Portainer → stack `vpn` → logs, then redeploy |
-| Packets reach the server | `ssh -t homelab-prod 'sudo tcpdump -ni enp5s0 udp port 51820 -c 5'`, then turn the tunnel off and on. Packets listed = they arrive | None arriving: the forward or the phone's network. Arriving but no handshake: the keys don't match (phone's public key in `wireguard_host_peers`, server's public key in the app) |
+| Packets reach the server | `ssh -t homelab-prod 'sudo tcpdump -ni enp5s0 udp port 51820 -c 5'`, then turn the tunnel off and on. Packets listed = they arrive | None arriving: the forward or the phone's network. **148-byte packets every 5 seconds with no reply**: the phone's handshake reaches the server but the keys don't match. Compare both keys on the phone character by character (`l` and `I`, `O` and `0` look alike): Interface public key = its entry in `wireguard_host_peers`, Peer public key = `wireguard_host_public_key` |
 | The server knows the phone | `ssh -t homelab-prod 'docker exec wireguard wg show wg0'` lists the phone's public key as a peer | Add it to `wireguard_host_peers` and rerun the playbook |
 
 **Why the address changes.** AT&T gives the gateway its public address with DHCP. It often stays the same for months, but can change after the gateway reboots, after a firmware update, or after an outage. After any of those, check step 2 before you need the tunnel.
+
+## Add a phone
+
+Each phone makes its own key pair; only its **public** key leaves the phone ([ADR 0009](../adr/0009-wireguard-remote-access.md#2-keys-each-phone-makes-its-own-key-pair)).
+
+**Paste keys, don't type them.** A typed key with one wrong character (a lower-case `l` for a capital `I` in Week 11) is accepted by the app but never shakes hands. Both public keys can travel by any channel (a note or an email to yourself), because they aren't secret. Never copy the phone's **private** key anywhere.
+
+1. **Pick the address:** the next free `10.13.13.N/32` in `wireguard_host_peers` in `inventories/prod/group_vars/all/vars.yml` (`.1` is the server).
+2. **Make the tunnel on the phone:** WireGuard app → **+** → **Create from scratch**:
+
+   | Field | Value |
+   | --- | --- |
+   | Name | `homelab` |
+   | Keys | **Generate** a new pair |
+   | Addresses | `10.13.13.N/32` from step 1 |
+   | DNS servers | `192.168.77.10` |
+   | Peer → Public key | `wireguard_host_public_key` from the prod `vars.yml` (pasted) |
+   | Peer → Endpoint | `<home public IPv4>:51820` (step 2 of the section above) |
+   | Peer → Allowed IPs | `192.168.77.0/24, 10.13.13.0/24` |
+   | Listen port, MTU, preshared key, persistent keepalive | blank |
+
+3. **Add the phone to the server.** Copy the phone's **Interface → Public key** to the desktop and add an entry:
+
+   ```yaml
+   wireguard_host_peers:
+     - name: <phone name>
+       public_key: "<phone's public key>"
+       address: 10.13.13.N/32
+   ```
+
+4. **Apply it:** `ansible-lint`, then `ansible-playbook -i inventories/prod playbooks/site.yml`. Expect `Template wg0.conf` and `Re-read wg0.conf in the running tunnel` as `changed`. Phones already connected stay connected.
+5. **Check:** `ssh homelab-prod 'docker exec wireguard wg show wg0 peers'` lists the new key. On the phone, with Wi-Fi off, turn the tunnel on: **Latest handshake** appears within seconds, and `ssh homelab-prod 'docker exec pihole grep "from 172.21.0.2" /var/log/pihole/pihole.log | tail -3'` shows its lookups.
+6. **Commit** `vars.yml` (public keys only).
+
+## Revoke a phone
+
+For a lost, stolen, replaced or unused phone:
+
+1. Delete its entry from `wireguard_host_peers`.
+2. `ansible-playbook -i inventories/prod playbooks/site.yml`. The handler removes the peer from the running tunnel at once; other phones aren't affected.
+3. Check that `ssh homelab-prod 'docker exec wireguard wg show wg0 peers'` no longer lists its key, then commit.
+
+That's all: the phone's private key only ever worked with this server, so nothing else needs rotating. Its address can be given to the next phone. A replacement phone is set up with **Add a phone**, with a new key pair.
+
+**Replace the server key** only if the server's private key may have leaked (the vault password, or a copy of `vault.yml` with it). Generate a new one into the inventory's `vault.yml` the same way as the first (never printed), update `wireguard_host_public_key` and rerun the playbook. The handler's `wg syncconf` applies the new key; every phone loses the tunnel until the new public key is pasted into it.
 
 ## Moving house, or a new ISP or router
 

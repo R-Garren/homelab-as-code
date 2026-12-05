@@ -73,8 +73,21 @@ Any future subnet must not overlap these:
 |---|---|
 | 192.168.77.0/24 | This home LAN |
 | 172.30.64.0/20 | WSL on the control node (can change after a reboot) |
-| 10.13.13.0/24 | WireGuard tunnel (Week 11) |
+| 10.13.13.0/24 | WireGuard tunnel: server `.1`, phones `.2` and up ([ADR 0009](../adr/0009-wireguard-remote-access.md)) |
 | 192.168.10.0/24 – 192.168.50.0/24 | Reserved for the future segmentation project (see [segmentation-plan.md](segmentation-plan.md)) |
+
+## Docker networks on the server
+
+The same on the test VM and in production:
+
+| Network | Subnet | Gateway (the host) | Set by |
+|---|---|---|---|
+| `bridge` (`docker0`) | 172.17.0.0/16 | 172.17.0.1 | Docker's default |
+| `dns_default` | 172.18.0.0/16 | 172.18.0.1 | Docker, the first free subnet in its pool (not pinned) |
+| `proxy` | 172.20.0.0/24 | 172.20.0.1 | `docker` role (`docker_proxy_subnet`); UFW's Pi-hole web UI rule names it |
+| `vpn_default` | 172.21.0.0/24 | 172.21.0.1 | `stacks/vpn/compose.yaml`; the WireGuard container is pinned at `172.21.0.2`, the address Pi-hole sees for every VPN phone |
+
+Docker hands out unpinned networks from 172.17.0.0/16 to 172.31.0.0/16, skipping subnets already in use, so a new pinned network should stay clear of the ones above and of WSL's 172.30.64.0/20.
 
 ## Migration
 

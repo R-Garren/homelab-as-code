@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: MIT
+---
+galaxy_info:
+  author: River Garren
+  description: Write the WireGuard server config for the vpn stack from Vault and inventory variables
+
+  license: MIT
+
+  min_ansible_version: "2.21"
+  platforms:
+    - name: Ubuntu
+      versions:
+        - resolute
+
+dependencies: []

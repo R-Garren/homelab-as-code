@@ -20,8 +20,17 @@ portainer_stacks_list:
   - name: proxy
     compose_file: stacks/proxy/compose.yaml
     env: []
+  - name: vpn
+    compose_file: stacks/vpn/compose.yaml
+    env: []
 
 docker_users: [test-homelab]
 
 # DHCP must never be true on the test VM
 dns_host_dhcp_active: false
+
+
+# WireGuard (ADR 0009). Only the private key is secret.
+wireguard_host_private_key: "{{ vault_wg_server_private_key }}"
+wireguard_host_public_key: "wMidABVBBBYR7P7e4oB6JQwGHESVfVI2cYtmQ9UdVSM="
+wireguard_host_peers: []

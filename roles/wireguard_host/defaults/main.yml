@@ -1,0 +1,20 @@
+---
+# Folder bind-mounted read-only into the vpn stack at /etc/wireguard.
+# Only wg0.conf may live here: the image brings up every .conf it finds.
+wireguard_host_config_dir: /opt/homelab/wireguard
+
+# Must match container_name in stacks/vpn/compose.yaml (the reload handler uses it).
+wireguard_host_container_name: wireguard
+
+# Tunnel network (ADR 0009). The server is .1, phones get .2 and up.
+wireguard_host_subnet: 10.13.13.0/24
+wireguard_host_address: 10.13.13.1/24
+wireguard_host_listen_port: 51820
+
+# Set per inventory. The private key comes from Vault (vault_wg_server_private_key).
+wireguard_host_private_key: ""
+wireguard_host_public_key: ""
+
+# One entry per phone: { name, public_key, address }. The address is a fixed /32,
+# written out, so removing one phone never renumbers the others.
+wireguard_host_peers: []

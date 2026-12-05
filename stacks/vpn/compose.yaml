@@ -1,0 +1,37 @@
+---
+# VPN stack: WireGuard server (ADR 0009)
+# Deployed by Portainer as a Git-repository stack.
+# wg0.conf is written by the Ansible role wireguard_host.
+
+services:
+  wireguard:
+    image: procustodibus/wireguard:v1.0.20260223-i261128@sha256:b81259aa3a6e308c11f9285b6b4dadded0c7ab5082e489861f5b08625c37e3c7
+    container_name: wireguard
+    cap_add:
+      - NET_ADMIN                         # create wg0 and the nftables NAT rule
+    sysctls:
+      net.ipv4.ip_forward: "1"            # route phone traffic on to the LAN (this container only)
+    ports:
+      - "51820:51820/udp"                 # the one port forwarded by the BGW320
+    volumes:
+      - /opt/homelab/wireguard:/etc/wireguard:ro   # the folder, not the file, so a new wg0.conf is seen
+    networks:
+      default:
+        ipv4_address: 172.21.0.2          # every VPN phone shows as this address in Pi-hole
+    healthcheck:
+      # The image reports "started" even when wg-quick fails; this fails if wg0 doesn't exist.
+      test: ["CMD", "wg", "show", "wg0", "listen-port"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    labels:
+      homelab.deployed-by: "portainer-gitops"
+    restart: unless-stopped
+
+networks:
+  default:                                # becomes vpn_default, like dns_default
+    ipam:
+      config:
+        - subnet: 172.21.0.0/24
+          gateway: 172.21.0.1             # the host's address on this network

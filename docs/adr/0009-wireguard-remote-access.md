@@ -53,8 +53,8 @@ Three rules come from reading the image's start script:
 | Variable | Holds | Secret? |
 | --- | --- | --- |
 | `vault_wg_server_private_key` (Vault) | The server's private key | **Yes** |
-| `wireguard_server_public_key` | The server's public key, typed into each phone | No |
-| `wireguard_peers` | One entry per phone: `name`, `public_key`, `address` (a fixed `/32`) | No |
+| `wireguard_host_public_key` | The server's public key, typed into each phone | No |
+| `wireguard_host_peers` | One entry per phone: `name`, `public_key`, `address` (a fixed `/32`) | No |
 
 Each peer's address is written out, not worked out from its place in the list, so removing one phone never renumbers the others. A preshared key (an extra symmetric secret per peer) was considered and left out for now: it would be a second secret that has to reach the phone, which is exactly what option a avoids.
 
@@ -91,7 +91,7 @@ Following [ADR 0003](0003-ansible-owns-host-portainer-owns-apps.md):
 - **The internet sees one UDP port, and it looks closed.** WireGuard doesn't answer packets that aren't signed by a known key, so a port scan gets no reply.
 - **One WireGuard secret in Git, encrypted.** Phone private keys never leave the phones, and `git log -p` contains no private key in any form.
 - **Nothing new to back up.** The config is rebuilt from Vault and `vars.yml`; the container keeps no state. `backup_volumes` doesn't change ([ADR 0008](0008-backups.md)). The image's declared `/sys/fs/cgroup` volume shows up in `docker volume ls` as an unnamed volume, and holds nothing worth keeping.
-- **A lost or replaced phone means a new key pair,** not a restore: delete its entry from `wireguard_peers`, rerun the playbook, and set the new phone up like the first. Revoking is the same edit.
+- **A lost or replaced phone means a new key pair,** not a restore: delete its entry from `wireguard_host_peers`, rerun the playbook, and set the new phone up like the first. Revoking is the same edit.
 - **A peer change needs the running tunnel to re-read the file.** Ansible owns the file, Portainer owns the container, the same gap as Unbound's `pi-hole.conf`. The role's handler reloads it; the exact command is settled on the test VM.
 - **Pi-hole sees every VPN phone as the container's address,** because of the masquerade rule. VPN phones can't be told apart in the Query Log. Acceptable for one or two phones.
 - **If the public IP changes, the tunnel stops until I update the phone.** Noticing it is manual, and the runbook says how.

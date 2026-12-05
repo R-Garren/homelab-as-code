@@ -38,8 +38,8 @@ This asks an outside service which IPv4 address your requests come from, which i
 | The phone's network allows UDP | Try on cellular data with Wi-Fi off. Some hotel, school and work Wi-Fi blocks VPNs | Use cellular, or another network |
 | The port forward still exists | BGW320 → **Firewall** → **NAT/Gaming**: one entry, "*WireGuard", UDP 51820 → the server | Recreate it. A gateway factory reset or replacement loses it |
 | The container is healthy | `ssh homelab-prod 'docker ps --filter name=wireguard --format "{{.Names}} {{.Status}}"'` shows `(healthy)` | Portainer → stack `vpn` → logs, then redeploy |
-| Packets reach the server | `ssh -t homelab-prod 'sudo tcpdump -ni enp5s0 udp port 51820 -c 5'`, then turn the tunnel off and on. Packets listed = they arrive | None arriving: the forward or the phone's network. Arriving but no handshake: the keys don't match (phone's public key in `wireguard_peers`, server's public key in the app) |
-| The server knows the phone | `ssh -t homelab-prod 'docker exec wireguard wg show wg0'` lists the phone's public key as a peer | Add it to `wireguard_peers` and rerun the playbook |
+| Packets reach the server | `ssh -t homelab-prod 'sudo tcpdump -ni enp5s0 udp port 51820 -c 5'`, then turn the tunnel off and on. Packets listed = they arrive | None arriving: the forward or the phone's network. Arriving but no handshake: the keys don't match (phone's public key in `wireguard_host_peers`, server's public key in the app) |
+| The server knows the phone | `ssh -t homelab-prod 'docker exec wireguard wg show wg0'` lists the phone's public key as a peer | Add it to `wireguard_host_peers` and rerun the playbook |
 
 **Why the address changes.** AT&T gives the gateway its public address with DHCP. It often stays the same for months, but can change after the gateway reboots, after a firmware update, or after an outage. After any of those, check step 2 before you need the tunnel.
 

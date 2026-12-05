@@ -6,6 +6,7 @@
     - base
     - docker
     - dns_host
+    - wireguard_host
     - portainer
     - portainer_stacks
     - backup

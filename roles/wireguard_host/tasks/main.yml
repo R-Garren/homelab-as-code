@@ -1,0 +1,38 @@
+---
+- name: Check the WireGuard settings
+  ansible.builtin.assert:
+    that:
+      - wireguard_host_private_key | length == 44
+      - wireguard_host_public_key | length == 44
+      - wireguard_host_peers | map(attribute='public_key') | unique | length == wireguard_host_peers | length
+      - wireguard_host_peers | map(attribute='address') | unique | length == wireguard_host_peers | length
+      - wireguard_host_peers | rejectattr('address', 'search', '/32$') | list | length == 0
+    fail_msg: >-
+      Check the keys (44 characters each) and wireguard_host_peers
+      (every public_key and address unique, every address a /32).
+    quiet: true
+
+- name: Load the wireguard kernel module now and at boot
+  community.general.modprobe:
+    name: wireguard
+    state: present
+    persistent: present
+
+- name: Create the WireGuard config folder
+  ansible.builtin.file:
+    path: "{{ wireguard_host_config_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+# diff: false, so --check --diff never prints the private key.
+- name: Template wg0.conf
+  ansible.builtin.template:
+    src: wg0.conf.j2
+    dest: "{{ wireguard_host_config_dir }}/wg0.conf"
+    owner: root
+    group: root
+    mode: "0600"
+  diff: false
+  notify: Reload WireGuard peers

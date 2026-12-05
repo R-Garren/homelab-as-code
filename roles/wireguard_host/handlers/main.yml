@@ -1,0 +1,22 @@
+---
+# Both handlers listen to the same name and run in this order.
+- name: Look up the WireGuard container
+  community.docker.docker_container_info:
+    name: "{{ wireguard_host_container_name }}"
+  register: wireguard_host_container
+  listen: Reload WireGuard peers
+
+# Applies peer changes without dropping the tunnel. Skipped on a from-zero run,
+# when the vpn stack doesn't exist yet. Address, port and PostUp changes need
+# a container restart instead.
+- name: Re-read wg0.conf in the running tunnel
+  community.docker.docker_container_exec:
+    container: "{{ wireguard_host_container_name }}"
+    argv:
+      - bash
+      - -c
+      - wg syncconf wg0 <(wg-quick strip wg0)
+  when:
+    - wireguard_host_container.exists
+    - wireguard_host_container.container.State.Running
+  listen: Reload WireGuard peers

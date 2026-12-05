@@ -1,0 +1,21 @@
+# {{ ansible_managed }}
+# Server public key (type it into each phone): {{ wireguard_host_public_key }}
+
+[Interface]
+Address = {{ wireguard_host_address }}
+ListenPort = {{ wireguard_host_listen_port }}
+PrivateKey = {{ wireguard_host_private_key }}
+
+# Masquerade phone traffic as the container's own address (ADR 0009).
+# The table disappears with the container's network namespace on stop.
+PostUp = nft add table ip wg_nat
+PostUp = nft add chain ip wg_nat postrouting '{ type nat hook postrouting priority srcnat; }'
+PostUp = nft add rule ip wg_nat postrouting ip saddr {{ wireguard_host_subnet }} oifname != %i masquerade
+PostDown = nft delete table ip wg_nat
+{% for peer in wireguard_host_peers %}
+
+[Peer]
+# {{ peer.name }}
+PublicKey = {{ peer.public_key }}
+AllowedIPs = {{ peer.address }}
+{% endfor %}

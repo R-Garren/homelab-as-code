@@ -32,6 +32,9 @@ portainer_stacks_list:
   - name: proxy
     compose_file: stacks/proxy/compose.yaml
     env: []
+  - name: vpn
+    compose_file: stacks/vpn/compose.yaml
+    env: []
 
 docker_users: [homelab]
 
@@ -40,3 +43,11 @@ base_laptop_server: true
 
 # Prod is the household's DHCP server (from Week 10): opens UDP 67 in UFW
 dns_host_dhcp_active: true
+
+# WireGuard (ADR 0009). Only the private key is secret.
+wireguard_host_private_key: "{{ vault_wg_server_private_key }}"
+wireguard_host_public_key: "vrQ6kzwLX4w0vCLkIVZH5yvpyBkL/WWr+ID8ggFSMFA="
+wireguard_host_peers:
+  - name: phone
+    public_key: "yzCc6dMT+KOSdJKUlfNWemo5brBxT4UAO26h9yWJ3wY="
+    address: 10.13.13.2/32

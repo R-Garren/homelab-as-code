@@ -398,6 +398,41 @@ def drop_missing(plan, missing):
     return plan
 
 
+BUCKET_PHRASE = {"left": "Left or Lean Left", "center": "Center", "right": "Lean Right or Right"}
+
+
+def rebalance(paper, plan):
+    """After the last pass, keep each balanced section even: trim, or print it with a note.
+
+    If a group came up short, the larger groups are cut to its count, from the bottom.
+    If a group has no article at all, trimming would empty the section, so it is printed
+    as it is, with a note under it on the front page. Changes the plan in place and
+    returns (trimmed articles, {section name: note})."""
+    balanced = {s["name"] for s in paper.get("sections", []) if s.get("balance_by_allsides")}
+    trimmed, notes = [], {}
+    for s in plan["sections"]:
+        if s["name"] not in balanced:
+            continue
+        groups = {b: [a for a in s["articles"] if a.get("bucket") == b] for b in BUCKETS}
+        counts = {b: len(g) for b, g in groups.items()}
+        if len(set(counts.values())) == 1:
+            continue
+        n = min(counts.values())
+        if n == 0:
+            empty = [BUCKET_PHRASE[b] for b in BUCKETS if not counts[b]]
+            notes[s["name"]] = (f"{s['name']} is unbalanced today: no "
+                                + " and no ".join(empty) + " article could be downloaded.")
+            log(f"balance: {s['name']} is {counts}; a group is empty, so it is printed as it is, with a note")
+            continue
+        cut = [a for b in BUCKETS for a in groups[b][n:]]
+        s["articles"] = [groups[b][i] for i in range(n) for b in BUCKETS]   # left, center, right, left, ...
+        trimmed += cut
+        log(f"balance: {s['name']} was {counts} after the last pass; trimmed to {n} per group by dropping "
+            + "; ".join(f"{a['title'][:60]} [{a['outlet']}]" for a in cut))
+    plan["article_count"] = (1 if plan["lead"] else 0) + sum(len(s["articles"]) for s in plan["sections"])
+    return trimmed, notes
+
+
 def issue_title(paper, date):
     return f"{paper['name']} — {date.strftime('%A')}, {date.day} {date.strftime('%B %Y')}"
 
@@ -798,8 +833,9 @@ def summary_root(book):
     return None, None
 
 
-def trim_summary(book, printed_titles):
-    """Drop summary entries (and emptied sections) whose article isn't in the book, and fix the count.
+def trim_summary(book, printed_titles, notes=None):
+    """Drop summary entries (and emptied sections) whose article isn't in the book, fix the count,
+    and put any section note (an unbalanced section) under that section's list.
 
     The page is edited rather than written again, because Calibre has already turned its list
     styling into its own classes."""
@@ -808,6 +844,15 @@ def trim_summary(book, printed_titles):
         return 0
     keep = {title_key(t) for t in printed_titles}
     dropped = 0
+    for h2 in root.xpath('//x:h2[@class="pn-summary-section"]', namespaces=NS):
+        note = (notes or {}).get("".join(h2.itertext()).strip())
+        ul = h2.getnext()
+        if note and ul is not None:
+            el = book.etree.Element(f"{{{NS['x']}}}p", {"class": "pn-note"})
+            el.text = note
+            el.tail = ul.tail
+            ul.tail = None
+            ul.addnext(el)
     for li in root.xpath('//x:ul[@class="pn-summary-list"]/x:li', namespaces=NS):
         head = "".join(li.xpath('.//x:span[@class="pn-summary-head"]//text()', namespaces=NS))
         if title_key(head) not in keep:
@@ -825,8 +870,54 @@ def trim_summary(book, printed_titles):
     return dropped
 
 
-def postprocess_epub(path, banners, single_sections, max_images, printed_titles=None):
-    """Images, fonts, page order and section banners. Returns a short report."""
+def remove_articles(book, urls):
+    """Take whole articles out of the book: their folder (pages and images), spine, TOC and menu entries.
+
+    Calibre keeps each article in its own folder (feed_N/article_M/); the article is found by
+    its source link."""
+    if not urls:
+        return 0
+    folders = set()
+    for _, p in book.spine_paths():
+        for a in book.xml(p).xpath('//x:p[@class="pn-source-link"]/x:a', namespaces=NS):
+            if link_from_text("".join(a.itertext())) in urls:
+                folders.add(posixpath.dirname(p) + "/")
+    if not folders:
+        return 0
+
+    def inside(path):
+        return path is not None and any(path.startswith(f) for f in folders)
+
+    for ref, p in book.spine_paths():
+        if inside(p):
+            book.spine.remove(ref)
+    for it in book.items():
+        if inside(book.full(it.get("href"))):
+            book.remove_file(book.full(it.get("href")))
+    for name in [n for n in book.files if inside(n)]:
+        book.files.pop(name)
+    if book.ncx is not None:
+        for nav in list(book.ncx.iter(f"{{{NS['ncx']}}}navPoint")):
+            content = nav.find("ncx:content", NS)
+            if content is not None and inside(book.full(content.get("src", "").split("#")[0])):
+                nav.getparent().remove(nav)
+    for _, p in book.spine_paths():          # the section menus' entries
+        root = book.xml(p)
+        gone = [li for li in root.xpath("//x:li", namespaces=NS)
+                if any(inside(_resolve(p, a.get("href", ""))) for a in li.xpath(".//x:a", namespaces=NS))]
+        for li in gone:
+            li.getparent().remove(li)
+        if gone:
+            book.put_xml(p, root)
+    return len(folders)
+
+
+def postprocess_epub(path, banners, single_sections, max_images, final_plan=None,
+                     remove_urls=frozenset(), notes=None):
+    """Images, fonts, page order and section banners. Returns a short report.
+
+    final_plan is the article list after the last pass (and after balancing); remove_urls are
+    articles that were downloaded but trimmed to keep a section balanced."""
     book = Epub(path)
     etree = book.etree
     report = {"images_kept": 0, "images_dropped_small": 0, "images_dropped_extra": 0,
@@ -862,9 +953,14 @@ def postprocess_epub(path, banners, single_sections, max_images, printed_titles=
         if bars or links:
             book.put_xml(p, root)
 
-    # 2b. The summary lists only the articles that made it into the book (after the last pass).
-    if printed_titles is not None:
-        report["summary_entries_dropped"] = trim_summary(book, printed_titles)
+    # 2b. The book holds the final article list: trimmed articles leave it, and the summary
+    #     lists only what's in it (after the last pass).
+    if final_plan is not None:
+        report["articles_trimmed"] = remove_articles(book, set(remove_urls))
+        final = ([final_plan["lead"]] if final_plan["lead"] else []) + \
+            [a for s in final_plan["sections"] for a in s["articles"]]
+        report["summary_entries_dropped"] = trim_summary(book, [a["title"] for a in final], notes)
+        pages = [p for _, p in book.spine_paths()]
 
     # 3. Article images: drop small ones, keep at most max_images per page.
     cover_paths = set()
@@ -1471,11 +1567,11 @@ def cmd_build(args):
 
             banners = {s["name"]: make_banner(paper, s["name"]) for s in recipe_plan(paper, plan)["sections"]}
             singles = {s["name"] for s in recipe_plan(paper, plan)["sections"] if s["single"]}
-            drop_missing(plan, missing)   # the final article list: what is in the book
-            printed = [a["title"] for a in ([plan["lead"]] if plan["lead"] else [])
-                       + [a for s in plan["sections"] for a in s["articles"]]]
+            # The final article list: what was downloaded, then balanced (ADR 0010).
+            drop_missing(plan, missing)
+            trimmed, notes = rebalance(paper, plan)
             pp = postprocess_epub(out, banners, singles, int(paper.get("max_images_per_article", 2)),
-                                  printed_titles=printed)
+                                  final_plan=plan, remove_urls={a["url"] for a in trimmed}, notes=notes)
             log(f"post-processing: {pp}")
             problems, report = verify_epub(out, paper)
             for line in report:

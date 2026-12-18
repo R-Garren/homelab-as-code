@@ -23,6 +23,9 @@ portainer_stacks_list:
   - name: vpn
     compose_file: stacks/vpn/compose.yaml
     env: []
+  - name: news
+    compose_file: stacks/news/compose.yaml   # Pocket News (ADR 0010)
+    env: []
 
 docker_users: [test-homelab]
 

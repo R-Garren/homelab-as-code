@@ -1,0 +1,235 @@
+---
+# Pocket News: the one file to edit to change the paper (ADR 0010).
+#
+# A push to main rebuilds the news image and reaches the server within
+# 5 minutes; the next morning's issue uses the new settings. Adding a
+# section or a feed needs no code change. Check it before pushing:
+#   python3 stacks/news/app/build.py check
+#
+# The paper is printed in this order:
+#   cover (lead headline) -> summary -> lead story -> sections, top to bottom -> glossary
+#
+# Ratings are copied by hand from allsides.com and adfontesmedia.com.
+# Record the date you checked each one, and recheck them every few months.
+
+name: Pocket News
+edition_line: "Vol. I · No. {issue}"
+
+schedule:
+  timezone: America/New_York
+  time: "04:30"           # first try
+  retry: "05:00"          # second try, only if the first one failed or never ran
+
+keep_issues: 7            # older issues are deleted from the library
+max_age_hours: 36         # ignore feed items older than this
+max_images_per_article: 2
+
+summary_title: "Today's Reading"
+glossary_title: "Glossary of Sources"
+
+# Notes printed at the top of the glossary.
+rating_notes:
+  - >-
+    Politics is balanced by AllSides: the same number of articles from outlets rated
+    Left or Lean Left, Center, and Lean Right or Right. Within each group, the outlets
+    with the highest Ad Fontes Media reliability scores were chosen.
+  - >-
+    AllSides ratings were read from allsides.com search results on 17 Dec 2026,
+    because the site refuses automated page requests. Recheck them on the site by hand.
+  - >-
+    Ad Fontes Media scores are for each outlet's website: reliability runs from 0 to 64
+    (above 40 is fact reporting), bias from -42 (left) to +42 (right).
+
+# Opinion, editorial, analysis, commentary and sponsored content is left out.
+# url_patterns and title_patterns are regular expressions (case ignored);
+# categories must match a feed item's category exactly (case ignored).
+skip:
+  url_patterns:
+    - '/opinions?/'
+    - '/editorials?/'
+    - '/analysis/'
+    - '/commentary/'
+    - '/columns?/'
+    - '/columnists?/'
+    - '/op-?eds?/'
+    - '/perspectives?/'
+    - '/letters?(-to-the-editor)?/'
+    - '/sponsored/'
+    - '/paid-?(post|content)/'
+    - '/partner-content/'
+    - '/brand-?studio/'
+    - '/brandvoice/'
+    - '/podcasts?/'
+    - '/videos?/'
+    - '/live-updates?/'
+    - '/live/'
+    - '/deals?/'
+    - '/reviews?/'
+    - '/the-big-picture/'   # CSM's commentary column
+  categories:
+    - opinion
+    - opinions
+    - editorial
+    - editorials
+    - analysis
+    - news analysis
+    - commentary
+    - column
+    - columns
+    - op-ed
+    - perspective
+    - letters
+    - sponsored
+    - sponsored content
+    - partner content
+    - advertisement
+    - deals
+    - podcast
+    - podcasts
+    - video
+  title_patterns:
+    - '^\s*(opinion|analysis|commentary|editorial|perspective|op-ed)\s*[:|]'
+    - '^\s*(sponsored|advertisement|partner content)\b'
+    - '\|\s*opinion\s*$'
+    - '^\s*(watch|listen)\s*:'
+
+# The cover shows the first story of the first feed that works; that story
+# is printed in full right after the summary. BBC World comes first because
+# its feed is ordered by the editors, not by time.
+lead:
+  name: Lead Story
+  feeds:
+    - name: BBC News World
+      url: https://feeds.bbci.co.uk/news/world/rss.xml
+      outlet: BBC News
+      allsides: {rating: Center, source: "https://www.allsides.com/media-bias/ratings", checked: 2026-12-17}
+      adfontes: {reliability: 43.39, bias: -1.27, source: "https://adfontesmedia.com/bbc-bias-and-reliability/", checked: 2026-12-17}
+    - name: NPR News
+      url: https://feeds.npr.org/1001/rss.xml
+      outlet: NPR
+      allsides: {rating: Lean Left, source: "https://www.allsides.com/media-bias/ratings", checked: 2026-12-17}
+      adfontes: {reliability: 42.67, bias: -4.38, source: "https://adfontesmedia.com/npr-bias-and-reliability/", checked: 2026-12-17}
+    - name: Christian Science Monitor
+      url: https://rss.csmonitor.com/feeds/all
+      outlet: Christian Science Monitor
+      allsides: {rating: Center, source: "https://www.allsides.com/news-source/christian-science-monitor-media-bias", checked: 2026-12-17}
+      adfontes: {reliability: 44.23, bias: -2.52, source: "https://adfontesmedia.com/christian-science-monitor-bias-and-reliability/", checked: 2026-12-17}
+    - name: UPI Top News
+      url: https://rss.upi.com/news/top_news.rss
+      outlet: UPI
+      adfontes: {reliability: 45.32, bias: -1.11, source: "https://adfontesmedia.com/upi-bias-and-reliability/", checked: 2026-12-17}
+
+sections:
+  - name: Politics
+    max_articles: 9
+    balance_by_allsides: true      # equal counts from Left/Lean Left, Center, Lean Right/Right
+    feeds:
+      - name: NPR Politics
+        url: https://feeds.npr.org/1014/rss.xml
+        outlet: NPR
+        allsides: {rating: Lean Left, source: "https://www.allsides.com/media-bias/ratings", checked: 2026-12-17}
+        adfontes: {reliability: 42.67, bias: -4.38, source: "https://adfontesmedia.com/npr-bias-and-reliability/", checked: 2026-12-17}
+      - name: ABC News Politics
+        url: https://abcnews.go.com/abcnews/politicsheadlines
+        outlet: ABC News
+        allsides: {rating: Lean Left, source: "https://www.allsides.com/media-bias/ratings", checked: 2026-12-17}
+        adfontes: {reliability: 42.78, bias: -2.54, source: "https://adfontesmedia.com/abc-news-bias-and-reliability/", checked: 2026-12-17}
+      - name: Christian Science Monitor USA
+        url: https://rss.csmonitor.com/feeds/usa
+        outlet: Christian Science Monitor
+        allsides: {rating: Center, source: "https://www.allsides.com/news-source/christian-science-monitor-media-bias", checked: 2026-12-17}
+        adfontes: {reliability: 44.23, bias: -2.52, source: "https://adfontesmedia.com/christian-science-monitor-bias-and-reliability/", checked: 2026-12-17}
+      - name: The Hill
+        url: https://thehill.com/homenews/feed/
+        outlet: The Hill
+        allsides: {rating: Center, source: "https://www.allsides.com/news-source/hill-media-bias", checked: 2026-12-17}
+        adfontes: {reliability: 41.53, bias: -1.60, source: "https://adfontesmedia.com/hill-bias-and-reliability/", checked: 2026-12-17}
+      - name: Fox News Politics
+        url: https://moxie.foxnews.com/google-publisher/politics.xml
+        outlet: Fox News
+        allsides: {rating: Right, source: "https://www.allsides.com/media-bias/ratings", checked: 2026-12-17}
+        adfontes: {reliability: 33.82, bias: 11.42, source: "https://adfontesmedia.com/fox-news-bias-and-reliability/", checked: 2026-12-17}
+      - name: Washington Examiner
+        url: https://www.washingtonexaminer.com/feed/
+        outlet: Washington Examiner
+        allsides: {rating: Lean Right, source: "https://www.allsides.com/news-source/washington-examiner-media-bias", checked: 2026-12-17}
+        adfontes: {reliability: 33.81, bias: 11.28, source: "https://adfontesmedia.com/washington-examiner-bias-and-reliability/", checked: 2026-12-17}
+
+  - name: Financial
+    max_articles: 5
+    feeds:
+      - name: NPR Business
+        url: https://feeds.npr.org/1006/rss.xml
+        outlet: NPR
+        allsides: {rating: Lean Left, source: "https://www.allsides.com/media-bias/ratings", checked: 2026-12-17}
+        adfontes: {reliability: 42.67, bias: -4.38, source: "https://adfontesmedia.com/npr-bias-and-reliability/", checked: 2026-12-17}
+      - name: BBC Business
+        url: https://feeds.bbci.co.uk/news/business/rss.xml
+        outlet: BBC News
+        allsides: {rating: Center, source: "https://www.allsides.com/media-bias/ratings", checked: 2026-12-17}
+        adfontes: {reliability: 43.39, bias: -1.27, source: "https://adfontesmedia.com/bbc-bias-and-reliability/", checked: 2026-12-17}
+      - name: CBS News MoneyWatch
+        url: https://www.cbsnews.com/latest/rss/moneywatch
+        outlet: CBS News
+        allsides: {rating: Lean Left, source: "https://www.allsides.com/media-bias/ratings", checked: 2026-12-17}
+        adfontes: {reliability: 41.93, bias: -2.55, source: "https://adfontesmedia.com/cbs-bias-and-reliability/", checked: 2026-12-17}
+      - name: Federal Reserve press releases
+        url: https://www.federalreserve.gov/feeds/press_all.xml
+        outlet: Federal Reserve Board
+        note: Primary source; U.S. government works are in the public domain. Not rated by AllSides or Ad Fontes.
+
+  - name: Technology
+    max_articles: 5
+    feeds:
+      - name: Ars Technica
+        url: https://feeds.arstechnica.com/arstechnica/index
+        outlet: Ars Technica
+        full_text: true            # use the text in the feed; the site refuses many automated requests
+      - name: TechCrunch
+        url: https://techcrunch.com/feed/
+        outlet: TechCrunch
+      - name: IEEE Spectrum
+        url: https://spectrum.ieee.org/feeds/feed.rss
+        outlet: IEEE Spectrum
+      - name: Engadget
+        url: https://www.engadget.com/rss.xml
+        outlet: Engadget
+      - name: Wired
+        url: https://www.wired.com/feed/rss
+        outlet: Wired
+
+  - name: Science
+    max_articles: 5
+    feeds:
+      - name: NASA
+        url: https://www.nasa.gov/news-release/feed/
+        outlet: NASA
+        note: Primary source; U.S. government works are in the public domain.
+      - name: Quanta Magazine
+        url: https://www.quantamagazine.org/feed/
+        outlet: Quanta Magazine
+      - name: Ars Technica Science
+        url: https://feeds.arstechnica.com/arstechnica/science
+        outlet: Ars Technica
+        full_text: true
+      - name: BBC Science
+        url: https://feeds.bbci.co.uk/news/science_and_environment/rss.xml
+        outlet: BBC News
+        allsides: {rating: Center, source: "https://www.allsides.com/media-bias/ratings", checked: 2026-12-17}
+        adfontes: {reliability: 43.39, bias: -1.27, source: "https://adfontesmedia.com/bbc-bias-and-reliability/", checked: 2026-12-17}
+
+  - name: Play
+    max_articles: 5
+    feeds:
+      - name: Polygon
+        url: https://www.polygon.com/rss/index.xml
+        outlet: Polygon
+      - name: Rock Paper Shotgun
+        url: https://www.rockpapershotgun.com/feed
+        outlet: Rock Paper Shotgun
+      - name: Kotaku
+        url: https://kotaku.com/feed
+        outlet: Kotaku
+      - name: TechCrunch Social
+        url: https://techcrunch.com/category/social/feed/
+        outlet: TechCrunch

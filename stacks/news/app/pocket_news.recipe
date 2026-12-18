@@ -1,0 +1,149 @@
+#!/usr/bin/env python
+# Pocket News: Calibre news recipe (ADR 0010).
+#
+# build.py chooses the articles and writes them to a plan file; this recipe only
+# downloads them, keeps the article text, and adds the headline, byline and source
+# line. Run by build.py as:
+#   POCKET_NEWS_PLAN=plan.json ebook-convert pocket_news.recipe out.epub ...
+
+import json
+import os
+import re
+import tempfile
+
+from calibre.web.feeds.news import BasicNewsRecipe
+
+
+def _read_css():
+    path = os.environ.get('POCKET_NEWS_STYLE', '')
+    if path and os.path.exists(path):
+        with open(path, encoding='utf-8') as f:
+            return f.read()
+    return ''
+
+
+def _norm(text):
+    return re.sub(r'[^a-z0-9]+', ' ', (text or '').lower()).strip()
+
+
+class PocketNews(BasicNewsRecipe):
+    title = 'Pocket News'
+    __author__ = 'homelab-as-code'
+    description = 'A daily newspaper built from RSS feeds'
+    language = 'en'
+    publication_type = 'newspaper'
+    timefmt = ''                     # the title already carries the date
+    encoding = 'utf-8'
+    oldest_article = 7               # selection is done in build.py
+    max_articles_per_feed = 100
+    remove_empty_feeds = True
+    no_stylesheets = True            # no site CSS, so no site fonts or columns
+    remove_javascript = True
+    auto_cleanup = False             # done per article below, so the byline survives
+    articles_are_obfuscated = True   # every article goes through get_obfuscated_article
+    compress_news_images = False     # build.py converts the images afterwards
+    recursions = 0
+    simultaneous_downloads = 3       # gentle on the Celeron and on the sites
+    timeout = 30.0
+    extra_css = _read_css()
+
+    def parse_index(self):
+        with open(os.environ['POCKET_NEWS_PLAN'], encoding='utf-8') as f:
+            plan = json.load(f)
+        self.pn_articles = {}
+        index = []
+        for section in plan['sections']:
+            articles = []
+            for a in section['articles']:
+                a['show_ratings'] = section.get('show_ratings', False)
+                self.pn_articles[a['url']] = a
+                articles.append({'title': a['title'], 'url': a['url'],
+                                 'description': a.get('description', ''), 'date': ''})
+            if articles:
+                index.append((section['name'], articles))
+        return index
+
+    def get_obfuscated_article(self, url):
+        a = self.pn_articles.get(url, {})
+        if a.get('kind') == 'page':
+            page = ('<html><head><title>%s</title></head><body>%s</body></html>'
+                    % (a['title'].replace('<', '&lt;'), a['content']))
+        else:
+            if a.get('content'):
+                raw = '<html><body>%s</body></html>' % a['content']
+            else:
+                raw = self.pn_download(url)
+            page = self.pn_article(a, raw, url, from_feed=bool(a.get('content')))
+        fd, path = tempfile.mkstemp(suffix='.html')
+        with os.fdopen(fd, 'wb') as f:
+            f.write(page.encode('utf-8'))
+        return path
+
+    def pn_download(self, url):
+        from calibre.ebooks.chardet import xml_to_unicode
+        raw = self.browser.open_novisit(url, timeout=self.timeout).read()
+        return xml_to_unicode(raw, strip_encoding_pats=True, resolve_entities=True)[0]
+
+    def pn_article(self, a, raw, url, from_feed):
+        from lxml import etree
+        from lxml import html as lh
+
+        root = lh.document_fromstring(raw)
+        # Lazy-loaded images keep their real address in a data attribute.
+        for img in root.iter('img'):
+            src = img.get('src') or ''
+            if not src or src.startswith('data:'):
+                for attr in ('data-src', 'data-original', 'data-lazy-src', 'data-url'):
+                    if img.get(attr):
+                        img.set('src', img.get(attr))
+                        break
+                else:
+                    srcset = img.get('data-srcset') or img.get('srcset') or ''
+                    if srcset.strip():
+                        img.set('src', srcset.split(',')[0].strip().split(' ')[0])
+        root.make_links_absolute(url, resolve_base_href=True)
+        raw = lh.tostring(root, encoding='unicode')
+
+        if not from_feed:
+            extracted = self.extract_readable_article(raw, url)
+            raw = extracted[0] if isinstance(extracted, tuple) else extracted
+        root = lh.document_fromstring(raw)
+        body = root.find('body')
+        if body is None:
+            body = root
+
+        # The headline is added once, here; drop the copy the page or readability left.
+        for h in body.xpath('.//h1|.//h2'):
+            if _norm(h.text_content()) == _norm(a['title']):
+                h.drop_tree()
+                break
+
+        head = lh.Element('h1', {'class': 'pn-headline'})
+        head.text = a['title']
+        byline = lh.Element('p', {'class': 'pn-byline'})
+        outlet = etree.SubElement(byline, 'span', {'class': 'pn-outlet'})
+        outlet.text = a['outlet']
+        if a.get('show_ratings') and a.get('allsides'):
+            rating = etree.SubElement(byline, 'span',
+                                   {'class': 'pn-rating pn-bucket-%s' % a.get('bucket', 'center')})
+            rating.text = ' · AllSides: %s' % a['allsides']
+        head.tail, byline.tail = None, None
+        body.insert(0, byline)
+        body.insert(0, head)
+
+        source = etree.SubElement(body, 'div', {'class': 'pn-source'})
+        p = etree.SubElement(source, 'p', {'class': 'pn-source-outlet'})
+        p.text = 'Source: %s' % a['outlet']
+        p = etree.SubElement(source, 'p', {'class': 'pn-source-link'})
+        link = etree.SubElement(p, 'a', {'href': url})
+        link.text = url
+
+        title = root.find('.//title')
+        if title is None:
+            head_el = root.find('head')
+            if head_el is None:
+                head_el = lh.Element('head')
+                root.insert(0, head_el)
+            title = etree.SubElement(head_el, 'title')
+        title.text = a['title']
+        return lh.tostring(root, encoding='unicode')

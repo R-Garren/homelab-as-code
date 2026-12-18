@@ -1,0 +1,43 @@
+---
+# News stack: Pocket News, a daily EPUB newspaper served over OPDS (ADR 0010)
+# Deployed by Portainer as a Git-repository stack. Portainer builds the image
+# from this folder (Dockerfile, app/, paper.yaml, style.css, fonts/), so the
+# container never needs a bind mount from /opt/homelab.
+# Nginx Proxy Manager reaches it as news:8080 on the proxy network: nothing is published.
+
+services:
+  news:
+    build:
+      context: .
+    image: homelab/pocket-news:1.0.0      # local tag; the base image and Calibre are pinned in the Dockerfile
+    pull_policy: build                    # rebuild on every deploy, so a paper.yaml change is picked up
+    container_name: news
+    environment:
+      TZ: "America/New_York"
+    volumes:
+      - library:/library                  # Calibre library: the last 7 issues. Not backed up (rebuilt daily)
+    networks:
+      - proxy
+    read_only: true
+    tmpfs:
+      - /tmp:size=512m                    # Calibre's work files and config
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/opds', timeout=5)"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    labels:
+      homelab.deployed-by: "portainer-gitops"
+    restart: unless-stopped
+
+volumes:
+  library:                                # becomes news_library
+
+networks:
+  proxy:
+    external: true                        # created by Ansible (docker role), shared with NPM

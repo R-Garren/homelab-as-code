@@ -1,6 +1,6 @@
 # Week 12: Pocket News, a daily newspaper for the e-reader
 
-**Date:** 17 Dec 2026 · **Status:** in progress: code and docs on the `week-12` branch, not yet run on the test VM
+**Date:** 17 Dec 2026 · **Status:** in progress: tested on the test VM from the `week-12` branch; production and the X4 are next
 
 ## Goal
 
@@ -8,11 +8,11 @@ Read balanced, fact-based news instead of watching it. Every morning the server 
 
 | Measure | Target | Result so far |
 | --- | --- | --- |
-| Paper ready | By 05:00–05:15, built at 04:30, one retry at 05:00 | Schedule checked in code across both DST changes; not yet run on the VM |
+| Paper ready | By 05:00–05:15, built at 04:30, one retry at 05:00 | A manual build on the VM took about 30 s per Calibre pass; the 04:30 run is scheduled and survives a restart |
 | Articles | About 30: lead 1, Politics 9, Financial 5, Technology 5, Science 5, Play 5 | 30 in a live `plan` run on 17 Dec |
 | Politics balance | Equal counts per AllSides group | 3 / 3 / 3 live; 1 / 1 / 1 when a feed was made to fail |
-| Images | Grayscale baseline JPEG ≤480×800, ≤2 per article, no tiny ones | Passed on a test EPUB built to look like Calibre's (progressive, colour, PNG, WebP and 1×1 inputs) |
-| Fonts in the EPUB | None | Removed and checked on the same test EPUB |
+| Images | Grayscale baseline JPEG ≤480×800, ≤2 per article, no tiny ones | 26 images in the VM issue, every one `baseline, 1 component(s)`, none over 480×800; 25 extra and 2 tiny ones dropped |
+| Fonts in the EPUB | None | None in the issue downloaded over OPDS: no font files, no `@font-face` |
 | New LAN-facing ports | None | None: served through NPM's port 80 |
 
 ## Decided before starting
@@ -41,6 +41,10 @@ All in [ADR 0010](../adr/0010-pocket-news.md):
 - `app/build.py`: `check`, `plan`, `build` and `verify`. `app/pocket_news.recipe`: the Calibre recipe. `app/scheduler.py`: runs `calibre-server` and the 04:30/05:00 builds.
 - `style.css` and `fonts/` (UnifrakturMaguntia and Source Serif 4, both OFL, with their licenses). The fonts only draw the cover and banners; none goes into the EPUB.
 
+### On the test VM (17 Dec)
+
+`site.yml` with `-e portainer_stacks_git_ref=refs/heads/week-12` created the `news` stack, and Portainer built the image from the branch. A later push was picked up, rebuilt and redeployed by Portainer on its own in about 3 minutes, so `build:` in a Git stack works on Portainer CE 2.45.4. The manual build put `Pocket News — Thursday, 17 December 2026` in the library as issue 1, and from the desktop, through the VM's NPM, the OPDS catalog listed it under "By Newest" and downloaded it (`application/epub+zip`, 599 KB).
+
 ### Wiring
 
 - `news` added to `portainer_stacks_list` in both inventories.
@@ -56,20 +60,30 @@ All in [ADR 0010](../adr/0010-pocket-news.md):
 - [x] Failure test with fake feeds: three feeds down, opinion, `Analysis:` and sponsored items skipped, Politics cut to 1/1/1 to stay equal
 - [x] Post-processing and `verify` on a test EPUB: every image baseline, 1 component, ≤480×800; 1×1 and third images dropped; fonts and `@font-face` removed; summary first; banners in
 - [x] Scheduler: 04:30 local before and after both DST changes (08:30Z in summer, 09:30Z in winter); a restart at 04:45 still gets the 05:00 retry
-- [ ] The image builds in Portainer from the `week-12` branch on the test VM
-- [ ] A manual build on the VM: `Pocket-News-YYYY-MM-DD.epub` with every section, the cover, the right title, series and issue number; `verify` passes
-- [ ] `http://news.home.arpa/opds` lists the issue from the desktop, and the web page downloads the EPUB
-- [ ] The scheduler fires at 04:30 on the VM and again after `docker restart news`
-- [ ] A second `site.yml` run reports `changed=0`
+- [x] The image builds in Portainer from the `week-12` branch on the test VM, and a push redeploys it
+- [x] A manual build on the VM: `Pocket-News-2026-12-17.epub`, title `Pocket News — Thursday, 17 December 2026`, series `Pocket News` #1, contents Today's Reading | Lead Story | Politics | Financial | Technology | Science | Play | Glossary of Sources, 30 articles, Politics 3/3/3; `verify` passes
+- [x] `http://news.home.arpa/opds` (through the VM's NPM, `curl --resolve`) lists the issue from the desktop and downloads the EPUB, which passes `verify` again on the desktop
+- [x] After `docker restart news` the library is still there and the next run is 04:30 EST
+- [ ] The scheduler actually fires at 04:30 (first chance: 18 Dec on the VM)
+- [x] A second `site.yml` run reports `changed=0` (`ok=57 changed=0`)
 - [ ] On the X4 (mine): OPDS server added, issue downloaded, cover shown while asleep
 
 ## What broke and how I fixed it
 
 1. **The image clean-up deleted the wrong thing first.** The reference scan counted the OPF manifest as a reference, so dropped images stayed in the zip. The manifest lists every file; only pages, the NCX, CSS and the OPF's guide count now.
 2. **Mashable's feed returns 403** to the build's own user agent (an earlier test with a browser-like one got through). The build doesn't pretend to be a browser, so Mashable was replaced in Play by Kotaku, the tested backup (feed 200, 20 current items, full article pages).
-3. **No Calibre on the control node.** Docker Desktop's WSL integration is off for this distro, and the test VM was off, so everything Calibre does (the recipe, `ebook-convert`, `calibre-server`) is first run on the VM.
+3. **Debian already has a `news` user** (uid 9), so `useradd news` failed the first image build. The container user is `pocketnews`.
+4. **`lxml.html` has no `SubElement`.** Every article download failed in the recipe; `lxml.etree.SubElement` works on HTML elements too.
+5. **Calibre adds a Kindle masthead image** (600×60, colour) to news EPUBs. `verify` caught it; post-processing now drops it, and converts every non-article image whatever its size.
+6. **Calibre rewrites a link to the article's own page** into a broken local path, and renames classes that have no CSS rule. The source link's address is restored from its text, and `verify` reads the AllSides rating from the byline text.
+7. **One failed download failed the whole paper.** Politics was balanced before downloading, so a Center article that didn't download left 3/2/3 and `verify` refused it. The build now checks which articles reached the EPUB, chooses again without the missing ones and runs Calibre again (up to 3 passes). The next build replaced a Kotaku article this way.
+8. **Kotaku's article pages refuse Calibre** (HTTP 403), though its feed works. Its articles are now replaced by the second pass each day; a better Play feed is an open question.
+9. **Portainer lost the Docker socket after `site.yml` upgraded Docker** (29.10.1 → 29.10.2). Live restore kept Portainer running, but it bind-mounts the socket *file*, and the restarted daemon made a new one, so stack creation failed with HTTP 500 "Cannot connect to the Docker daemon". `docker restart portainer` fixed it. Not caused by this stack: any Docker upgrade does it (see the security baseline's known gaps).
+10. **No Calibre on the control node.** Docker Desktop's WSL integration is off for this distro, and the test VM was off, so everything Calibre does (the recipe, `ebook-convert`, `calibre-server`) is first run on the VM.
 
 ## Notes for later
 
 - Recheck the AllSides ratings on allsides.com by hand, and every rating every few months.
+- The download's file name comes from calibre-server (`Pocket News — Thursday, 17 Dec - Pocket News_1.epub`), not `Pocket-News-YYYY-MM-DD.epub`, which is the name the build gives it.
+- Mount `/var/run` (or restart Portainer after a Docker upgrade) so a Docker upgrade can't leave Portainer without its socket.
 - Optional HTTPS for `news.home.arpa`: a `pki.yml` SAN change and a re-upload to NPM.

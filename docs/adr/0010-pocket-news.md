@@ -1,6 +1,6 @@
 # ADR 0010: Pocket News, a daily EPUB newspaper built by Calibre and served over OPDS
 
-**Status:** Accepted · **Date:** 17 Dec 2026
+**Status:** Accepted · **Date:** 17 Dec 2026 · **Amended:** 18 Dec 2026 (formatting round 1: the paper always publishes, balance after the last pass)
 
 ## Context
 
@@ -23,13 +23,15 @@ An iPhone reader was in the first plan and was dropped on 17 Dec 2026 to keep th
 | Selection | `stacks/news/app/build.py` | Reads `paper.yaml`, fetches every feed, drops opinion and sponsored items, items older than 36 hours and stories already printed, then picks each section's articles (Politics balanced, below). A feed that fails is skipped and named in the summary. |
 | Download | `stacks/news/app/pocket_news.recipe` (Calibre news recipe) | Downloads each chosen article, keeps the article text with Calibre's readability extractor, and adds the headline, byline (outlet, and the AllSides rating in Politics) and a closing source line with the link. |
 | Book | `ebook-convert` | EPUB 2 with the title `Pocket News — Friday, 18 December 2026`, author and series `Pocket News`, series index = issue number, the generated cover, and no date stamp of its own (`timefmt = ''`). |
-| Post-processing | `build.py` | Every image to a grayscale baseline JPEG no larger than 480×800; images under 100 px dropped; at most 2 per article; fonts and `@font-face` removed; Calibre's navigation bars removed; the summary first; a masthead banner at the top of each section. |
-| Verify | `build.py verify` | Reads each JPEG's frame header (SOF0 = baseline, 1 component = grayscale, width and height), looks for fonts, checks every printed link and headline against the skip patterns, and counts Politics by AllSides group. Any failure fails the build: nothing reaches the library. |
+| Post-processing | `build.py` | Every image to a grayscale baseline JPEG no larger than 480×800; images under 100 px dropped; at most 2 per article; fonts and `@font-face` removed; Calibre's navigation bars and section headings removed; its SVG title page out of the reading order; the summary first; a masthead banner at the top of each section; Politics balanced again after the last pass; the summary and glossary set to the articles in the book. |
+| Verify | `build.py verify` | **X4-safety checks:** a readable EPUB, each JPEG's frame header (SOF0 = baseline, 1 component = grayscale, at most 480×800), no fonts. A failure is repaired (the image or font dropped) and checked again; only one that survives stops the build. **Content checks** (skip patterns, Politics balance, counts, the summary and glossary against the book, layout) are warnings in the log: the paper always publishes. |
 | Library | `calibredb` through `calibre-server` | Adds the issue, then deletes all but the newest 7. |
 
 Calibre is GPLv3, the fonts are OFL, and the Python libraries are Debian's packages: everything in the image is open source.
 
-**Order of the paper:** cover (masthead, date, `Vol. I · No. N` and one lead headline) → Today's Reading (every headline with its outlet and the feed's one-line description) → the lead story → Politics → Financial → Technology → Science → Play → Glossary of Sources. Sections print in the order they're listed in `paper.yaml`. A section with no usable articles is left out; the build fails only if there are no articles at all.
+**Order of the paper:** cover (masthead, date, `Vol. I · No. N` and one lead headline) → Today's Reading (every headline with its outlet; only the lead keeps its one-line description) → the lead story → Politics → Financial → Technology → Science → Play → Glossary of Sources. Sections print in the order they're listed in `paper.yaml`. A section with no usable articles is left out; the build fails only if there are no articles at all, or the file isn't safe for the X4 even after repair.
+
+**Changed 18 Dec 2026:** until then any failed `verify` check stopped the build. On 18 Dec a test build lost a Hill article on its last pass, Politics came out 3/2/3, and the whole paper was refused. Content checks are now warnings, and only X4-safety problems, after a repair, can stop a paper.
 
 **30 articles:** the lead story, then Politics 9, Financial 5, Technology 5, Science 5 and Play 5.
 
@@ -57,7 +59,7 @@ All configurable in `paper.yaml` under `skip`:
 - **URL paths:** `/opinion/`, `/editorial/`, `/analysis/`, `/commentary/`, `/column/`, `/op-ed/`, `/perspective/`, `/letters/`, `/sponsored/`, `/paid-post/`, `/partner-content/`, `/brandvoice/`, plus podcasts, videos, live blogs, deals and reviews, which don't make sense on paper.
 - **Feed categories:** the same words, matched against each item's `<category>`.
 - **Headlines:** `Opinion:`, `Analysis:`, `Commentary:`, `Sponsored`, `Watch:`.
-- **Politics balance:** `select_balanced()` takes `max_articles / 3` per group, round-robin across that group's feeds in order of Ad Fontes reliability, then cuts every group to the smallest group's count, so a failed feed can't tip the balance. Articles alternate Left, Center, Right.
+- **Politics balance:** `select_balanced()` takes `max_articles / 3` per group, round-robin across that group's feeds in order of Ad Fontes reliability, then cuts every group to the smallest group's count, so a failed feed can't tip the balance. Articles alternate Left, Center, Right. **After the last download pass** (amended 18 Dec), an article that still failed can leave the groups uneven: they're trimmed again to the smallest group (3/2/3 → 2/2/2, from the bottom), and the trimmed articles leave the book. If a group has no article at all, Politics prints as it is, with a note under it on the front page saying which group is missing; a paper with an honest note beats no paper.
 - **Attribution:** every article starts with its outlet (and in Politics its AllSides rating) and ends with `Source: <outlet>` and the link.
 
 ### 4. Image: built by Portainer from the repo
@@ -94,7 +96,7 @@ The `news_library` volume holds the last 7 issues and nothing else. Every issue 
 ## Consequences
 
 - One more container on the Celeron, idle except for a few minutes each morning. The build is gentle on the sites: 3 downloads at a time, about 30 articles a day.
-- A push to `main` that changes `stacks/news/` rebuilds the image within 5 minutes and restarts `news`. The next morning's paper uses it. A paper that doesn't build fails `verify` and never reaches the library, and yesterday's issue stays.
+- A push to `main` that changes `stacks/news/` rebuilds the image within 5 minutes and restarts `news`. The next morning's paper uses it. A content problem is a warning in the log, not a missing paper; only a file the X4 can't safely open, after repair, keeps an issue out of the library, and then yesterday's issue stays.
 - The opinion filter is a list of patterns, so it can miss an opinion piece with a plain URL and no category. Missed patterns go into `paper.yaml`.
 - Ratings go stale. They're dated in `paper.yaml` and the glossary; recheck them every few months.
 - The X4 download and CrossInk's sleep cover are tested by me on the device.

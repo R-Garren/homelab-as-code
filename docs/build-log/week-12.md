@@ -1,6 +1,6 @@
 # Week 12: Pocket News, a daily newspaper for the e-reader
 
-**Date:** 17 Dec 2026 · **Status:** done: live on production since 17 Dec; the first unattended 04:30 build made issue No. 2 on 18 Dec, and the X4 downloaded it. The order, banners, source lines and sleep-screen cover on the X4 are still unverified
+**Date:** 17 Dec 2026 · **Status:** done: live on production since 17 Dec; the first unattended 04:30 build made issue No. 2 on 18 Dec, and the X4 downloaded it. On the X4, the sleep-screen cover works and the source links wrap (formatting round 1, test EPUB 2); the order of the paper and the outlet lines are still unverified
 
 ## Goal
 
@@ -78,6 +78,34 @@ Read-only checks on production over SSH.
 - Not backed up: `backup_volumes` is unchanged.
 - Docs: ADR 0010, the [Pocket News runbook](../runbooks/pocket-news.md), the security baseline, getting started and the README.
 
+### Formatting round 1 (18 Dec, branch `news-formatting`)
+
+After reading No. 2 on the X4. The sleep-screen cover and the nested chapters stay exactly as they are; no feed, section or `max_articles` changes.
+
+**The look:**
+
+- **Today's Reading:** each headline with its outlet in small caps; only the lead keeps its description; no ratings, no `<h1>` (the banner has the title), no links. It lists only the articles in the book, and its count matches.
+- **The blank page before the front page** was Calibre's `titlepage.xhtml`: the cover inside an `<svg>`, which the X4 can't draw, first in the spine and absent from the TOC (so the X4 called it "Unnamed"). It's now last, with `linear="no"`; the cover stays in the OPF metadata and the guide.
+- **Decks:** the feed's description in italics under the headline, unless it's empty or repeats the first paragraph.
+- **End mark:** `###` after each article. CrossInk's built-in reading fonts (Bitter, Lexend Deca) leave out the Geometric Shapes block, so no ■, and neither has ∎.
+- **Section pages:** Calibre's heading under the banner is gone; the article list stays.
+- **Source links wrap:** CrossInk breaks lines only at spaces, dashes and CJK boundaries (U+200B and `<wbr>` don't break), so the link's visible text gets a plain space after each run of `/ - . ?`. The href is the text with the spaces removed.
+
+**The rules:**
+
+- **Balance after the last pass:** an uneven Politics (say 3/2/3) is trimmed to the smallest group (2/2/2) from the bottom of the larger groups; the trimmed articles leave the book, the front page and the glossary, and the log says why. If a group has none at all, Politics prints as it is with an italic note under it on the front page.
+- **The paper always publishes.** `verify` has two groups. X4-safety checks (a readable EPUB, baseline grayscale JPEGs no larger than 480×800, no fonts) are repaired first (the bad image or font is dropped) and stop the build only if one survives. Content checks (skip patterns, balance, counts, the front page and glossary against the book, empty sections, the layout) are warnings in the log.
+- **The glossary** counts only the articles in the book.
+- **The build log** keeps Calibre's traceback for each failed article, so a refused page (HTTP 403 in `pn_download`) can be told from a recipe error (`pn_article`).
+
+**Testing:**
+
+- **Test EPUB 1** (test VM, one-off container from a throwaway image; the `news` stack untouched): `verify` passed with 29 articles; every Kotaku article failed to download (3 passes in a row).
+- **A/B with `main`'s image** (`homelab/pocket-news:1.0.0`, same VM): Kotaku failed there too. Kotaku failed from the VM today with main's image as well, cause unverified (possibly rate limiting after repeated test runs); it worked on prod at 04:30 today. The same run lost a Hill article on pass 3, which left Politics 3/2/3, and the old `verify` refused the whole paper: the reason for the balance and always-publish rules.
+- **On the X4, test EPUB 1 (as I reported it):** the front page is good; the `###` end mark looks good; images load; the section name appeared twice on section pages; some source links got cut off at the right edge.
+- **Test EPUB 2** (30 articles in one pass, Politics 3/3/3, 24 decks; `verify` passed). **On the X4 (as I reported it):** the repeated section titles are gone, the italic decks look good, the source links wrap, the blank page is gone, and the sleep-screen cover works.
+- **The balance, always-publish and glossary changes** were tested locally with made-up failures (3/2/3 → 2/2/2, a group at 0 printed with its note, a bad image and a font repaired, a broken page still stopping the build) and with the new `verify` on both test EPUBs. No new VM build: they change nothing on a normal day. Their first real run is a morning with a failed download, unverified so far.
+
 ## Checks
 
 - [x] `ansible-lint` (production profile): 0 failures, 0 warnings
@@ -95,8 +123,8 @@ Read-only checks on production over SSH.
 - [x] Production: `news` stack created (on the second `site.yml` run, `failed=0`), `news.home.arpa` resolves and is proxied, issue No. 1 built by hand; `verify` passes on it
 - [x] On the X4 (mine), against production: issue No. 1 loaded, and No. 2 showed up and downloaded on 18 Dec
 - [ ] On the X4: the order of the paper and the banners (unverified)
-- [ ] On the X4: each article's outlet line and source link (unverified)
-- [ ] On the X4: the cover shown while asleep (unverified)
+- [ ] On the X4: each article's outlet line (unverified); source links wrap (test EPUB 2, 18 Dec)
+- [x] On the X4: the cover shown while asleep (test EPUB 2 of formatting round 1, 18 Dec)
 
 ## What broke and how I fixed it
 
@@ -114,8 +142,9 @@ Read-only checks on production over SSH.
 
 ## Open items
 
-- **Formatting changes:** I'll describe them on another day. Nothing to change until then.
-- **The Hill:** one article page failed on pass 1 of the first production build, and the replacement worked. Watch it alongside Kotaku (whose pages refuse Calibre; it didn't fail that night).
+- **Formatting changes:** round 1 done on `news-formatting` (above).
+- **The cover keeps a lead headline that failed:** the cover is drawn before downloading, so if the lead story fails on the last pass, the cover still shows its headline. Not fixed yet.
+- **The Hill:** one article page failed on pass 1 of the first production build, and the replacement worked. Watch it alongside Kotaku (whose pages refuse Calibre; it didn't fail that night). On 18 Dec Kotaku failed from the test VM with `main`'s image as well (cause unverified, possibly rate limiting after repeated test runs), and worked on prod at 04:30.
 - **A Kotaku replacement** for Play: to be proposed and approved.
 - **Download file name:** it comes from calibre-server (`Pocket News — Thursday, 17 Dec - Pocket News_1.epub`), not `Pocket-News-YYYY-MM-DD.epub`, which is the name the build gives it.
 - **Portainer socket gap:** now seen on production as well as the VM, the strongest case yet for fixing it (mount `/var/run`, or restart Portainer after a Docker upgrade). It touches roles, so it gets its own change.

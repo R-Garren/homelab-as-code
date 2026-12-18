@@ -1,6 +1,6 @@
 # Week 12: Pocket News, a daily newspaper for the e-reader
 
-**Date:** 17 Dec 2026 · **Status:** done: live on production since 17 Dec; the first unattended 04:30 build made issue No. 2 on 18 Dec, and the X4 downloaded it. On the X4, the sleep-screen cover works and the source links wrap (formatting round 1, test EPUB 2); the order of the paper and the outlet lines are still unverified
+**Date:** 17 Dec 2026 · **Status:** done: live on production since 17 Dec; the first unattended 04:30 build made issue No. 2 on 18 Dec, and the X4 downloaded it. On the X4, the sleep-screen cover works and the source links wrap (formatting round 1, test EPUB 2); the order of the paper and the outlet lines are still unverified. **My Day** (weather and homelab health) is on branch `news-my-day`: tested on the VM and on the X4, not merged yet
 
 ## Goal
 
@@ -106,6 +106,37 @@ After reading No. 2 on the X4. The sleep-screen cover and the nested chapters st
 - **Test EPUB 2** (30 articles in one pass, Politics 3/3/3, 24 decks; `verify` passed). **On the X4 (as I reported it):** the repeated section titles are gone, the italic decks look good, the source links wrap, the blank page is gone, and the sleep-screen cover works.
 - **The balance, always-publish and glossary changes** were tested locally with made-up failures (3/2/3 → 2/2/2, a group at 0 printed with its note, a bad image and a font repaired, a broken page still stopping the build) and with the new `verify` on both test EPUBs. No new VM build: they change nothing on a normal day. Their first real run is a morning with a failed download, unverified so far.
 
+### My Day (18 Dec, branch `news-my-day`)
+
+A short page right after Today's Reading, with a "MY DAY" banner: the local weather and the homelab's health, about a page ([ADR 0011](../adr/0011-homelab-status-file.md), [runbook](../runbooks/pocket-news.md#my-day)). The cover is unchanged; Today's Reading gets one bold line.
+
+**Weather:**
+
+- **Source:** the National Weather Service API (`api.weather.gov`), checked against its docs on 18 Dec. The point lookup for the town center (35.88, -84.51) gives office **MRX**, grid **50,46**, zone TNZ067, "Kingston, TN, 0 m away".
+- **On the page:** Today (high), Tonight (low), one line for tomorrow, each with the short forecast and the chance of rain or snow; active alert headlines, or "No active alerts."
+- **Never in the way:** 5 s per request, 10 s overall; then "Weather unavailable this morning" and a log warning. `paper.yaml` holds only the town and 2-decimal coordinates; `check` refuses more.
+
+**Homelab health:**
+
+- **New role `homelab_status`:** a standard-library Python script and a systemd timer at 04:20 (`Persistent=true`) write `/opt/homelab/status/status.json` as root. The `news` stack mounts the folder read-only at `/status`. The container gets no Docker socket, no Pi-hole password and no other secret.
+- **Nine areas,** one line each, OK or CHECK, details only under a CHECK: containers, last boot, updates and pending reboot, disk, last night's backup, failed units, Pi-hole over 24 h, WireGuard handshakes by name, and the certificate's days left.
+- **Pi-hole without a password:** read from Pi-hole v6's source; `pihole-FTL sqlite3 -readonly` on FTL's long-term database, counting the statuses FTL's `is_blocked()` counts.
+- **The certificate** is what NPM actually serves on 443 for `npm.home.arpa`. Prod's NPM presents `CN = npm.home.arpa`, issued by `Homelab Root CA`, until 23 Dec 2027 (a read-only handshake from WSL, 18 Dec). The VM's NPM has no HTTPS hosts, so the test inventory turns the check off (`homelab_status_cert_host: ""`) and My Day leaves that line out.
+- **Hardening:** `ProtectSystem=full`, `PrivateTmp=yes`, `NoNewPrivileges=yes`. No check broke under them, so all three stay.
+- **Missing, old (over 2 h) or broken file:** "Homelab status unavailable" and a log warning; the paper goes on.
+
+**Prod rollout: 18 Dec, the same day as the formatting merge.** My decision: a conscious exception to "one server change per day", so My Day is in the 19 Dec paper. The order is in the [runbook](../runbooks/pocket-news.md#rolling-it-out-to-production); Docker's version is recorded before and after `site.yml`, because an upgrade brings back the Portainer socket gap.
+
+**Symbols:** checked with a small stdlib `cmap` reader against CrossInk's Bitter and Lexend Deca TTFs and its font ranges. `° · – — ’ … %` pass; `→ ↑ ↓` are missing from Lexend Deca; ■ and ∎ fail again. The page uses only `°` and `·`, and the words OK and CHECK.
+
+**Testing:**
+
+- **Locally** (scratchpad, not in the repo): the weather against NWS replies saved on 18 Dec and made-up failures (an "Overnight" first period, °C values, an evening build, alerts down alone, HTTP 500, connection refused, bad JSON, a slow NWS stopped at the limit); the status script with faked commands (a partial or failed backup, an unreadable journal, an unknown WireGuard key, one check failing while the rest are written); the paper with all-OK, all-bad, stale, missing, broken and wrong-schema files; and a check that no two My Day CSS rules come out identical.
+- **Test EPUB myday-1** (test VM, one-off container, the `news` stack untouched): weather only. The first build passed `verify` but showed Calibre merging two My Day classes into summary classes (see What broke, 12); fixed and rebuilt: My Day page 2, weather shown, every check passed. **On the X4 (as I reported it):** "The My Day Page works and looks good, it has the three weather postings and it says No active alerts".
+- **`site.yml` on the test VM** (stacks on `main`, no `-e`): first run `ok=66 changed=8 failed=0`, all in `homelab_status`; second run `ok=63 changed=0`; a third run applied the test inventory's empty certificate host (`changed=3`). The timer is enabled with its next run at 04:20; the handler's run exited 0; `status.json` is `0644 root:root` with all nine sections. journald keeps logs across reboots, `wg` is in the vpn image, `apt-check` is installed, and FTL's shell takes `-readonly`.
+- **Test EPUB myday-2** (the status folder mounted read-only): 29 articles (five article pages failed across the three passes; outlets unverified), Politics 3/3/3, My Day page 2 with the weather and 8 status lines, 2 CHECKs, both real: a pending reboot (dbus, libc6, linux-base, linux-image) and a WireGuard peer that isn't in the inventory (open items). `verify` passed. **On the X4 (as I reported it):** "It looks good on the X4."
+- **Read-only check:** the test VM's four stacks track `refs/heads/main` (Open items, test VM cleanup).
+
 ## Checks
 
 - [x] `ansible-lint` (production profile): 0 failures, 0 warnings
@@ -125,6 +156,10 @@ After reading No. 2 on the X4. The sleep-screen cover and the nested chapters st
 - [ ] On the X4: the order of the paper and the banners (unverified)
 - [ ] On the X4: each article's outlet line (unverified); source links wrap (test EPUB 2, 18 Dec)
 - [x] On the X4: the cover shown while asleep (test EPUB 2 of formatting round 1, 18 Dec)
+- [x] My Day: `build.py check`, the local tests and `ansible-lint` (production, 79 files) pass; `verify` passes on both test EPUBs with My Day on page 2
+- [x] `homelab_status` on the test VM: `changed=8`, then `changed=0`; timer at 04:20; `status.json` with all nine sections
+- [x] On the X4 (mine): My Day with the weather (myday-1) and with the homelab's health (myday-2)
+- [ ] My Day on production: after the merge and a later `site.yml` (unverified)
 
 ## What broke and how I fixed it
 
@@ -139,15 +174,22 @@ After reading No. 2 on the X4. The sleep-screen cover and the nested chapters st
 9. **Portainer lost the Docker socket after `site.yml` upgraded Docker** (29.10.1 → 29.10.2). Live restore kept Portainer running, but it bind-mounts the socket *file*, and the restarted daemon made a new one, so stack creation failed with HTTP 500 "Cannot connect to the Docker daemon". `docker restart portainer` fixed it. Not caused by this stack: any Docker upgrade does it (see the security baseline's known gaps).
 10. **No Calibre on the control node.** Docker Desktop's WSL integration is off for this distro, and the test VM was off, so everything Calibre does (the recipe, `ebook-convert`, `calibre-server`) is first run on the VM.
 11. **The socket gap again, on production.** The first prod `site.yml` run upgraded Docker to 29.10.2 and "Create each missing stack" failed with HTTP 500 on `news`. `docker restart portainer` and a second run created the stack.
+12. **Calibre merges classes whose styles come out identical** (My Day, 18 Dec). `div.pn-myday { margin: 0 }` matched `div.pn-summary`, and `span.pn-myday-label { font-weight: bold }` matched `span.pn-summary-head`, so Calibre wrote the summary's class names on the My Day page and `verify` silently skipped its My Day check. Each My Day rule now differs from every other rule, a local test compares them, and `verify` warns when `paper.yaml` has `my_day` but the book has no My Day page.
+13. **The dry run (`site.yml --check`) failed** in `portainer_stacks`, before reaching the new role: the admin check uses `uri`, which check mode skips. Not fixed on this branch (open items); the real run plus a second run were used instead, with the VM's checkpoint as the way back.
 
 ## Open items
 
+- **Removed peers stay live: the revoke path needs a fix before any peer is revoked on prod.** Found 18 Dec on the test VM by My Day's status check (branch `news-my-day`); not fixed on that branch.
+  - **Evidence:** the test inventory has `wireguard_host_peers: []`. Read with `sudo` by me on the VM: `/opt/homelab/wireguard/wg0.conf` has no `PublicKey` line, but `docker exec wireguard wg show wg0 peers` lists one peer (`1Xvgxc…S9BKgXc=`). `status.json` reports `unknown_peers: 1`. The `wireguard` container has run since 5 Dec.
+  - **Likely cause (unverified):** the revoke depends on a handler (`Reload WireGuard peers`: `wg syncconf`), and `wireguard_host` doesn't flush it. Ansible drops a host's pending handlers when a later task fails, and nothing sets `force_handlers`. This morning's first `site.yml` run after the checkpoint restore changed `wg0.conf` (the "why" above), then failed at "Create each missing stack" (the socket gap). So the handler never ran, and the second run found the file already correct and notified nothing. That the checkpoint's `wg0.conf` still listed the old test peer is an inference.
+  - **Prod isn't affected today:** prod has never removed a peer (as I reported it), so no revoke has run there to be lost. Its live peers against its `wg0.conf` are unverified. The risk is the next revoke: any run that removes a peer and then fails later in the play (a Docker upgrade followed by the socket gap is a known way) leaves the peer live with no sign in Ansible's output. Until it's fixed, revoke nothing on prod, or check `docker exec wireguard wg show wg0 peers` against the file afterwards.
 - **Formatting changes:** round 1 done on `news-formatting` (above).
 - **The cover keeps a lead headline that failed:** the cover is drawn before downloading, so if the lead story fails on the last pass, the cover still shows its headline. Not fixed yet.
 - **The Hill:** one article page failed on pass 1 of the first production build, and the replacement worked. Watch it alongside Kotaku (whose pages refuse Calibre; it didn't fail that night). On 18 Dec Kotaku failed from the test VM with `main`'s image as well (cause unverified, possibly rate limiting after repeated test runs), and worked on prod at 04:30.
 - **A Kotaku replacement** for Play: to be proposed and approved.
 - **Download file name:** it comes from calibre-server (`Pocket News — Thursday, 17 Dec - Pocket News_1.epub`), not `Pocket-News-YYYY-MM-DD.epub`, which is the name the build gives it.
 - **Portainer socket gap:** now seen on production as well as the VM, the strongest case yet for fixing it (mount `/var/run`, or restart Portainer after a Docker upgrade). It touches roles, so it gets its own change.
+- **`portainer_stacks` can't run in `--check`** (found 18 Dec, on `news-my-day`): the admin check uses `uri`, which is skipped in check mode, so the next task's `when` fails. This blocks a dry run against prod. Not fixed on that branch.
 - **Portainer 2.45.6:** a patch release on the 2.45 LTS line. Calendar upkeep, on its own day: test VM first, after reading the upstream changes.
 - ~~**Test VM cleanup**~~ **done 18 Dec.**
   - **Checkpoint:** restored `10-v2.1.0-main`. That state had no `news` container and Docker 29.10.1.
@@ -159,7 +201,7 @@ After reading No. 2 on the X4. The sleep-screen cover and the nested chapters st
   - **Deleted:** the `week-12` branch, remote and local (it was at `49eb763`; its tree was identical to `main`).
   - **Unverified:**
     - Each stack's Git ref before the restore: the VM was unreachable.
-    - The refs now: expected `refs/heads/main`. `news` was created with no `-e`, and the other stacks came from a checkpoint already on `main`.
+    - ~~The refs now: expected `refs/heads/main`.~~ **Checked 18 Dec:** all four stacks (dns, proxy, vpn, news) track `refs/heads/main`. Read-only, in one ssh call: `docker cp portainer:/data/portainer.db -` piped through `tar -xO` and `grep -ao 'refs/heads/[A-Za-z0-9._-]*'` found only `refs/heads/main`, and the stack records name dns, proxy, vpn and news. (`sudo` on the VM asks for a password, so the clones under `/data/compose` weren't read.)
     - A further `site.yml` run reporting `changed=0`: not run.
     - Why the first run changed `wg0.conf`.
   - **Not re-added:** the VM's NPM host for `news.home.arpa`, which the checkpoint predates. The VM doesn't serve the X4.

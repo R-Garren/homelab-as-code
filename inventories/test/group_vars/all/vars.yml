@@ -39,3 +39,7 @@ wireguard_host_public_key: "wMidABVBBBYR7P7e4oB6JQwGHESVfVI2cYtmQ9UdVSM="
 # The test phone's tunnel was deleted after the move to prod (5 Dec 2026).
 # To test again, make a "homelab-test" tunnel on the phone and add it here.
 wireguard_host_peers: []
+
+# The VM's NPM has no HTTPS hosts, so there's no certificate on 443 to check:
+# My Day leaves the certificate line out here. Prod keeps the check.
+homelab_status_cert_host: ""

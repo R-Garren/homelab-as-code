@@ -1,0 +1,64 @@
+---
+# World-readable: the news container's user reads status.json. Nothing in it is secret.
+- name: Create the status directory
+  ansible.builtin.file:
+    path: "{{ homelab_status_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the status script
+  ansible.builtin.copy:
+    src: homelab-status.py
+    dest: /usr/local/bin/homelab-status
+    owner: root
+    group: root
+    mode: "0755"
+    validate: /usr/bin/python3 -c "import ast, sys; ast.parse(open(sys.argv[1]).read())" %s
+  notify: Run homelab status once
+
+- name: Install the status script's settings
+  ansible.builtin.template:
+    src: homelab-status.json.j2
+    dest: "{{ homelab_status_config }}"
+    owner: root
+    group: root
+    mode: "0644"
+    validate: /usr/bin/python3 -m json.tool %s
+  notify: Run homelab status once
+
+- name: Install the status service unit
+  ansible.builtin.template:
+    src: homelab-status.service.j2
+    dest: /etc/systemd/system/homelab-status.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify:
+    - Reload systemd for homelab status
+    - Run homelab status once
+
+- name: Install the status timer unit
+  ansible.builtin.template:
+    src: homelab-status.timer.j2
+    dest: /etc/systemd/system/homelab-status.timer
+    owner: root
+    group: root
+    mode: "0644"
+  notify:
+    - Reload systemd for homelab status
+    - Restart homelab status timer
+    - Run homelab status once
+
+# systemd has to know about the new units before the timer is enabled; the service
+# runs once here too, if anything above changed.
+- name: Apply pending handlers now
+  ansible.builtin.meta: flush_handlers
+
+# Enable the TIMER, not the service. The timer starts the service on schedule.
+- name: Enable and start the status timer
+  ansible.builtin.systemd_service:
+    name: homelab-status.timer
+    enabled: true
+    state: started

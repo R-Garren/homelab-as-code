@@ -26,6 +26,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import urllib.parse
 import urllib.request
 import zipfile
@@ -65,6 +66,7 @@ BUCKET_LABEL = {"left": "Left / Lean Left", "center": "Center", "right": "Lean R
 COVER_SIZE = (480, 800)
 MIN_IMAGE_SIDE = 100   # smaller images are tracking pixels and icons
 JPEG_QUALITY = 80
+NWS_API = "https://api.weather.gov"
 
 
 def log(msg):
@@ -157,6 +159,29 @@ def check_paper(paper):
             value = json.dumps(rating, sort_keys=True, default=str)
             if outlets.setdefault(key, value) != value:
                 errors.append(f"{where}: {kind} rating for {key[0]} differs from another feed of the same outlet")
+    my_day = paper.get("my_day")
+    if my_day is not None:
+        need(isinstance(my_day, dict) and my_day.get("title"), "my_day.title is missing")
+        weather = (my_day or {}).get("weather") if isinstance(my_day, dict) else None
+        if weather is not None:
+            need(weather.get("place"), "my_day.weather.place is missing")
+            for key, low, high in (("lat", -90, 90), ("lon", -180, 180)):
+                v = weather.get(key)
+                ok = isinstance(v, (int, float)) and low <= v <= high
+                need(ok, f"my_day.weather.{key} must be a number from {low} to {high}")
+                # The repo is public: the town center only, never precise coordinates.
+                need(not ok or abs(v * 100 - round(v * 100)) < 1e-6,
+                     f"my_day.weather.{key} must have at most 2 decimals (the repo is public)")
+            for key in ("timeout_seconds", "total_seconds"):
+                v = weather.get(key)
+                need(isinstance(v, (int, float)) and 0 < v <= 30,
+                     f"my_day.weather.{key} must be a number of seconds from 1 to 30")
+        homelab = (my_day or {}).get("homelab") if isinstance(my_day, dict) else None
+        if homelab is not None:
+            need(str(homelab.get("status_file", "")).startswith("/"), "my_day.homelab.status_file must be an absolute path")
+            for key in ("max_age_hours", "disk_check_pct", "cert_check_days", "backup_max_age_hours"):
+                v = homelab.get(key)
+                need(isinstance(v, (int, float)) and v > 0, f"my_day.homelab.{key} must be a positive number")
     return errors
 
 
@@ -463,6 +488,9 @@ def summary_page(paper, plan):
     out = ['<div class="pn-summary">',
            f'<p class="pn-edition">{_e(date.strftime("%A"))}, {date.day} {_e(date.strftime("%B %Y"))}'
            f' · {_e(plan["edition"])} · {plan["article_count"]} articles</p>']
+    if plan.get("my_day"):
+        # One line, outside the summary lists: trim_summary() and verify only read those.
+        out.append(f'<p class="pn-summary-myday">{_e(paper["my_day"]["title"])}: weather and homelab health</p>')
     groups = []
     if plan["lead"]:
         groups.append((plan["lead_section"], [plan["lead"]], True))
@@ -524,12 +552,340 @@ def glossary_page(paper, plan):
     return "".join(out)
 
 
+# --------------------------------------------------------------------------
+# My Day: the weather (National Weather Service)
+# --------------------------------------------------------------------------
+
+def nws_get(url, timeout):
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/geo+json"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.load(r)
+
+
+def _nws_temp(period):
+    """'45°F' from a forecast period: temperature is a number, or (newer) a QuantitativeValue."""
+    t, unit = period.get("temperature"), period.get("temperatureUnit", "F")
+    if isinstance(t, dict):
+        unit = "C" if "degC" in str(t.get("unitCode", "")) else "F"
+        t = t.get("value")
+    if not isinstance(t, (int, float)):
+        return None
+    if unit == "C":
+        t = t * 9 / 5 + 32
+    return f"{round(t)}°F"
+
+
+def _nws_pop(period):
+    v = period.get("probabilityOfPrecipitation")
+    v = v.get("value") if isinstance(v, dict) else v
+    return f"{round(v)}%" if isinstance(v, (int, float)) else None
+
+
+def _sentence(text):
+    """NWS writes 'Areas Of Fog then Mostly Sunny'; the paper prints 'Areas of fog then mostly sunny'."""
+    text = (text or "").strip()
+    return text[:1].upper() + text[1:].lower()
+
+
+def weather_lines(periods, today):
+    """(label, text) for today, tonight and tomorrow, chosen by date and time, not by position:
+    at 04:30 the first period can be a short 'Overnight' that ends at 06:00."""
+    def start(p):
+        return dt.datetime.fromisoformat(p["startTime"])
+
+    def find(day, daytime):
+        for p in periods:
+            s = start(p)
+            if s.date() == day and bool(p.get("isDaytime")) == daytime and (daytime or s.hour >= 12):
+                return p
+        return None
+
+    def part(word, p):
+        bits = []
+        if _nws_temp(p):
+            bits.append(f"{word} {_nws_temp(p)}.")
+        if p.get("shortForecast"):
+            bits.append(f"{_sentence(p['shortForecast'])}.")
+        if _nws_pop(p):
+            bits.append(f"Rain or snow {_nws_pop(p)}.")
+        return " ".join(bits)
+
+    tomorrow = today + dt.timedelta(days=1)
+    day, night, next_day, next_night = find(today, True), find(today, False), find(tomorrow, True), find(tomorrow, False)
+    lines = []
+    if day:
+        lines.append(("Today", part("High", day)))
+    if night:
+        lines.append(("Tonight", part("Low", night)))
+    if next_day:
+        # One line for tomorrow: "High 46°F, low 25°F. Mostly sunny. Rain or snow 0%."
+        hi, lo = _nws_temp(next_day), _nws_temp(next_night) if next_night else None
+        temps = ", ".join(x for x in (hi and f"high {hi}", lo and f"low {lo}") if x)
+        bits = [temps[:1].upper() + temps[1:] + "."] if temps else []
+        if next_day.get("shortForecast"):
+            bits.append(f"{_sentence(next_day['shortForecast'])}.")
+        if _nws_pop(next_day):
+            bits.append(f"Rain or snow {_nws_pop(next_day)}.")
+        lines.append((tomorrow.strftime("%A"), " ".join(bits)))
+    if not lines:
+        raise ValueError(f"no forecast periods for {today.isoformat()} or the day after")
+    return lines
+
+
+def _fetch_weather(cfg, today, get):
+    lat, lon = f"{float(cfg['lat']):.2f}", f"{float(cfg['lon']):.2f}"
+    timeout = float(cfg.get("timeout_seconds", 5))
+    point = get(f"{NWS_API}/points/{lat},{lon}", timeout)
+    url = point["properties"]["forecast"]
+    if not str(url).startswith(NWS_API + "/"):
+        raise ValueError(f"unexpected forecast URL: {url!r}")
+    forecast = get(f"{url}?units=us", timeout)
+    lines = weather_lines(forecast["properties"]["periods"], today)
+    try:
+        alerts = get(f"{NWS_API}/alerts/active?point={lat},{lon}", timeout)
+        heads = []
+        for f in alerts.get("features", []):
+            props = f.get("properties", {})
+            h = (props.get("headline") or props.get("event") or "").strip()
+            if h and h not in heads:
+                heads.append(h)
+    except Exception as e:  # noqa: BLE001 - alerts are optional; the forecast still prints
+        log(f"WARNING: weather alerts unavailable: {e}")
+        heads = None
+    return {"lines": lines, "alerts": heads}
+
+
+def fetch_weather(paper, today, get=nws_get):
+    """The weather for My Day, or (None, reason). Never raises and never waits longer than
+    my_day.weather.total_seconds: the weather must not stop or delay the paper."""
+    cfg = (paper.get("my_day") or {}).get("weather")
+    if not cfg:
+        return None, "not configured"
+    result = {}
+
+    def work():
+        try:
+            result["weather"] = _fetch_weather(cfg, today, get)
+        except Exception as e:  # noqa: BLE001 - any failure means "unavailable"
+            result["error"] = f"{type(e).__name__}: {e}"
+
+    t = threading.Thread(target=work, daemon=True)
+    t.start()
+    t.join(float(cfg.get("total_seconds", 10)))
+    if t.is_alive():
+        return None, f"no answer within {cfg.get('total_seconds', 10)} s"
+    if "error" in result:
+        return None, result["error"]
+    return result["weather"], None
+
+
+# --------------------------------------------------------------------------
+# My Day: the homelab's health (status.json from the homelab_status role, ADR 0011)
+# --------------------------------------------------------------------------
+
+STATUS_SCHEMA = 1
+
+
+def read_status(paper, now=None):
+    """status.json, or (None, reason). Never raises: missing, old or broken means "unavailable"."""
+    cfg = (paper.get("my_day") or {}).get("homelab")
+    if not cfg:
+        return None, "not configured"
+    now = now or dt.datetime.now(dt.timezone.utc)
+    try:
+        with open(cfg["status_file"], encoding="utf-8") as f:
+            status = json.load(f)
+        if not isinstance(status, dict) or status.get("schema") != STATUS_SCHEMA:
+            return None, f"schema {status.get('schema') if isinstance(status, dict) else '?'}, not {STATUS_SCHEMA}"
+        generated = dt.datetime.fromisoformat(status["generated"])
+        if generated.tzinfo is None:
+            return None, "the generated time has no time zone"
+    except FileNotFoundError:
+        return None, f"{cfg['status_file']} is missing"
+    except Exception as e:  # noqa: BLE001 - unreadable for any reason
+        return None, f"{cfg['status_file']} is unreadable: {type(e).__name__}: {e}"
+    age = (now - generated).total_seconds() / 3600
+    if age > float(cfg.get("max_age_hours", 2)):
+        return None, f"status.json is {age:.1f} h old (written {generated.isoformat()})"
+    if age < -0.1:
+        return None, f"status.json is dated in the future ({generated.isoformat()})"
+    return status, None
+
+
+def _ascii(text):
+    """Error text from the server can hold anything; the X4's fonts can't."""
+    return "".join(c if 32 <= ord(c) < 127 else "?" for c in str(text))[:160]
+
+
+def _ago(seconds):
+    if seconds < 3600:
+        return f"{max(1, round(seconds / 60))} min"
+    if seconds < 48 * 3600:
+        return f"{round(seconds / 3600)} h"
+    return f"{round(seconds / 86400)} days"
+
+
+def homelab_lines(paper, status, now=None):
+    """[(ok, text, [detail, ...])], one per area. A section the script couldn't check is a CHECK."""
+    cfg = paper["my_day"]["homelab"]
+    tz = ZoneInfo(paper["schedule"]["timezone"])
+    now = (now or dt.datetime.now(dt.timezone.utc)).astimezone(tz)
+
+    def when(iso_time):
+        t = dt.datetime.fromisoformat(iso_time).astimezone(tz)
+        day = ("today" if t.date() == now.date() else
+               "yesterday" if t.date() == now.date() - dt.timedelta(days=1) else f"{t.day} {t.strftime('%b')}")
+        return t, f"{t:%H:%M} {day}"
+
+    lines = []
+
+    def area(label, key, fn):
+        value = status.get(key)
+        if isinstance(value, dict) and value.get("checked") is False:
+            return              # turned off on this server (an empty homelab_status_cert_host)
+        if value is None:
+            lines.append((False, f"{label}: not in the status file", []))
+        elif isinstance(value, dict) and "error" in value:
+            lines.append((False, f"{label}: could not be checked", [_ascii(value["error"])]))
+        else:
+            try:
+                lines.append(fn(value))
+            except Exception as e:  # noqa: BLE001 - an odd value is a CHECK, never a failed paper
+                lines.append((False, f"{label}: could not be read", [_ascii(f"{type(e).__name__}: {e}")]))
+
+    def containers(cs):
+        bad = []
+        for c in cs:
+            problems = []
+            if c.get("state") != "running":
+                problems.append(str(c.get("state")))
+            elif c.get("health") not in (None, "healthy"):
+                problems.append(str(c.get("health")))
+            if c.get("restarts", 0):
+                problems.append(f"{c['restarts']} restart{'s' if c['restarts'] != 1 else ''}")
+            if problems:
+                bad.append(f"{c.get('name')}: {', '.join(problems)}")
+        healthy = sum(1 for c in cs if c.get("state") == "running" and c.get("health") in (None, "healthy"))
+        return (not bad, f"Containers: {healthy} of {len(cs)} healthy", [_ascii(b) for b in bad])
+
+    def uptime(u):
+        _, boot = when(u["boot"])
+        return (True, f"Last boot {boot}, up {_ago(u['seconds'])}", [])
+
+    def updates(u):
+        reboot = u.get("reboot_required")
+        text = (f"Updates: {u['pending']} pending ({u['security']} security), "
+                f"{'reboot needed' if reboot else 'no reboot needed'}")
+        details = []
+        if reboot and u.get("reboot_packages"):
+            pk = u["reboot_packages"]
+            details.append(_ascii(f"Reboot needed for: {', '.join(pk[:5])}" + (f" and {len(pk) - 5} more" if len(pk) > 5 else "")))
+        if u["security"]:
+            details.append(f"{u['security']} security update{'s' if u['security'] != 1 else ''} waiting")
+        return (not reboot and not u["security"], text, details)
+
+    def disks(ds):
+        limit = float(cfg["disk_check_pct"])
+        full = [d for d in ds if d["used_pct"] >= limit]
+        text = "Disk: " + ", ".join(f"{d['path']} {round(d['used_pct'])}%" for d in ds) + " used"
+        return (not full, _ascii(text), [_ascii(f"{d['path']}: {d['used_pct']}% used, {d['free_gb']} GB free") for d in full])
+
+    def backup(b):
+        if not b.get("ran"):
+            return (False, "Backup: no archives found", [_ascii(f"result: {b.get('result')}")])
+        t, ran = when(b["ran"])
+        age = (now - t).total_seconds() / 3600
+        ok = b.get("result") == "ok" and age <= float(cfg["backup_max_age_hours"])
+        details = []
+        if b.get("result") != "ok":
+            details.append(_ascii(f"Result: {b.get('result')} (journal: {b.get('journal')})"))
+        if age > float(cfg["backup_max_age_hours"]):
+            details.append(f"The last backup is {round(age)} h old")
+        return (ok, f"Backup: ran {ran}, {b.get('archives')} of {b.get('expected')} volumes", details)
+
+    def failed(units):
+        return (not units, f"Failed units: {len(units)}", [_ascii(u) for u in units[:8]])
+
+    def pihole(p):
+        ok = p["queries"] > 0
+        return (ok, f"Pi-hole: {p['queries']:,} queries, {p['blocked_pct']:.1f}% blocked (24 h)",
+                [] if ok else ["No queries in 24 h: is anything using it?"])
+
+    def wireguard(w):
+        parts = []
+        for p in w.get("peers", []):
+            if p.get("last_handshake"):
+                t = dt.datetime.fromisoformat(p["last_handshake"])
+                parts.append(f"{p['name']} {_ago((now - t).total_seconds())} ago")
+            else:
+                parts.append(f"{p['name']} never")
+        text = "WireGuard: " + (", ".join(parts) if parts else "no peers configured")
+        unknown = w.get("unknown_peers", 0)
+        return (not unknown, _ascii(text), [f"{unknown} peer(s) in wg0 not in the inventory"] if unknown else [])
+
+    def certificate(c):
+        end = dt.date.fromisoformat(c["not_after"])
+        ok = c["days_left"] >= float(cfg["cert_check_days"])
+        return (ok, f"Certificate: {c['days_left']} days left ({end.day} {end.strftime('%b %Y')})",
+                [] if ok else [_ascii(f"Renew it: {c.get('host')} on 443")])
+
+    area("Containers", "containers", containers)
+    area("Uptime", "uptime", uptime)
+    area("Updates", "updates", updates)
+    area("Disk", "disks", disks)
+    area("Backup", "backup", backup)
+    area("Failed units", "failed_units", failed)
+    area("Pi-hole", "pihole", pihole)
+    area("WireGuard", "wireguard", wireguard)
+    area("Certificate", "certificate", certificate)
+    return lines
+
+
+def my_day_page(paper, weather, status=None, now=None):
+    """My Day: the weather and the homelab, kept short. The banner above it carries the title, so
+    there's no <h1>; and none of the article or summary classes, so the front-page checks don't count it."""
+    cfg = paper["my_day"].get("weather") or {}
+    out = ['<div class="pn-myday">']
+    if cfg:
+        out.append(f'<h2 class="pn-myday-head">Weather · {_e(cfg.get("place", ""))}</h2>')
+        if weather is None:
+            out.append('<p class="pn-myday-note">Weather unavailable this morning.</p>')
+        else:
+            for label, text in weather["lines"]:
+                out.append(f'<p class="pn-myday-line"><span class="pn-myday-label">{_e(label)}:</span> {_e(text)}</p>')
+            if weather["alerts"] is None:
+                out.append('<p class="pn-myday-note">Weather alerts unavailable.</p>')
+            elif not weather["alerts"]:
+                out.append('<p class="pn-myday-line">No active alerts.</p>')
+            for h in weather["alerts"] or []:
+                out.append(f'<p class="pn-myday-alert">{_e(h)}</p>')
+    if paper["my_day"].get("homelab"):
+        out.append('<h2 class="pn-myday-head">Homelab</h2>')
+        if status is None:
+            out.append('<p class="pn-myday-note">Homelab status unavailable.</p>')
+        else:
+            for ok, text, details in homelab_lines(paper, status, now):
+                word = '<span class="pn-myday-ok">OK</span>' if ok else '<span class="pn-myday-check">CHECK</span>'
+                out.append(f'<p class="pn-myday-status">{word} {_e(text)}</p>')
+                out += [f'<p class="pn-myday-detail">{_e(d)}</p>' for d in details]
+            tz = ZoneInfo(paper["schedule"]["timezone"])
+            out.append(f'<p class="pn-myday-note">Status from '
+                       f'{dt.datetime.fromisoformat(status["generated"]).astimezone(tz):%H:%M}.</p>')
+    out.append("</div>")
+    return "".join(out)
+
+
 def recipe_plan(paper, plan):
     """What the Calibre recipe needs, in reading order."""
     page = "https://pocket-news.invalid/"
     sections = [{"name": paper.get("summary_title", "Today"), "single": True, "articles": [
         {"title": paper.get("summary_title", "Today"), "url": page + "summary", "kind": "page",
          "content": summary_page(paper, plan), "description": ""}]}]
+    if plan.get("my_day"):
+        title = paper["my_day"]["title"]
+        sections.append({"name": title, "single": True, "articles": [
+            {"title": title, "url": page + "my-day", "kind": "page",
+             "content": plan["my_day"], "description": ""}]})
     if plan["lead"]:
         sections.append({"name": plan["lead_section"], "single": True,
                          "articles": [dict(plan["lead"], kind="article")]})
@@ -1306,6 +1662,28 @@ def verify_layout(book):
             if order.index(marks[0]) > order.index(sources[0]):
                 problems.append(f"{p}: the end mark comes after the source line")
     lines.append(f"Decks:    {decks}")
+
+    # My Day, when the paper has one: right after the summary, with no article markup.
+    for i, (_, p) in enumerate(linear):
+        root = book.xml(p)
+        if not root.xpath('//x:div[@class="pn-myday"]', namespaces=NS):
+            continue
+        if i != 1:
+            problems.append(f"My Day is page {i + 1} of the reading order, not page 2 (right after the summary)")
+        text = "".join(root.itertext())
+        weather = ("unavailable" if "Weather unavailable" in text
+                   else "shown" if root.xpath('//x:p[@class="pn-myday-line"]', namespaces=NS) else "not configured")
+        checks = len(root.xpath('//x:span[@class="pn-myday-check"]', namespaces=NS))
+        if "Homelab status unavailable" in text:
+            homelab = "unavailable"
+        elif root.xpath('//x:p[@class="pn-myday-status"]', namespaces=NS):
+            homelab = f"shown, {checks} CHECK"
+        else:
+            homelab = "not configured"
+        lines.append(f"My Day:   page {i + 1}, weather {weather}, homelab {homelab}")
+        break
+    else:
+        lines.append("My Day:   none")
     return problems, lines
 
 
@@ -1399,6 +1777,8 @@ def verify_content(book, paper):
         warnings.append(f"Politics is unbalanced: {buckets}")
     layout_warnings, layout_lines = verify_layout(book)
     warnings += layout_warnings
+    if paper.get("my_day") and "My Day:   none" in layout_lines:
+        warnings.append("paper.yaml has my_day, but the book has no My Day page (div.pn-myday)")
     return warnings, articles, buckets, layout_lines
 
 
@@ -1679,11 +2059,36 @@ def cmd_build(args):
                     raise value
                 return value
 
+            # My Day is made once, before the passes. Weather trouble is a line on the page
+            # and a warning here, never a failure (ADR 0010: the paper always publishes).
+            my_day = None
+            if paper.get("my_day"):
+                weather, reason = fetch_weather(paper, date)
+                if reason:
+                    log(f"WARNING: weather unavailable this morning: {reason}")
+                else:
+                    alerts = "unavailable" if weather["alerts"] is None else len(weather["alerts"])
+                    log(f"weather: {len(weather['lines'])} forecast line(s), alerts: {alerts}")
+                status = None
+                if paper["my_day"].get("homelab"):
+                    status, reason = read_status(paper)
+                    if reason:
+                        log(f"WARNING: homelab status unavailable: {reason}")
+                    else:
+                        checks = [t for ok, t, _ in homelab_lines(paper, status) if not ok]
+                        log(f"homelab status from {status['generated']}: "
+                            + (f"CHECK {'; '.join(checks)}" if checks else "all OK"))
+                        off = [k for k, v in status.items() if isinstance(v, dict) and v.get("checked") is False]
+                        if off:
+                            log(f"homelab status: not checked on this server: {', '.join(off)}")
+                my_day = my_day_page(paper, weather, status)
+
             # An article that can't be downloaded is replaced, and Politics rebalanced,
             # by choosing again without it and running Calibre again (up to 3 passes).
             exclude = set()
             for attempt in range(1, 4):
                 plan = make_plan(paper, date, issue, fetch=cached_fetch, exclude=frozenset(exclude))
+                plan["my_day"] = my_day
                 if plan["article_count"] == 0:
                     raise RuntimeError("no articles at all; nothing to publish")
                 out = run_calibre(paper, plan, date, issue, title, work)

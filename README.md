@@ -44,13 +44,13 @@ Images are pinned by version, and Unbound, Nginx Proxy Manager and WireGuard als
 
 ## Highlights
 
-- **One command builds the server.** Seven Ansible roles take a fresh Ubuntu Server to a hardened host with Docker, Portainer and all three app stacks: `base`, `docker`, `dns_host`, `wireguard_host`, `portainer`, `portainer_stacks`, `backup`. Running it a second time changes nothing.
+- **One command builds the server.** Eight Ansible roles take a fresh Ubuntu Server to a hardened host with Docker, Portainer and all its app stacks: `base`, `docker`, `dns_host`, `wireguard_host`, `portainer`, `portainer_stacks`, `backup`, `homelab_status`. Running it a second time changes nothing.
 - **GitOps for the apps.** Ansible owns the host; Portainer owns the apps and deploys them as Git-repository stacks. A push to `main` reaches the server within 5 minutes ([ADR 0003](docs/adr/0003-ansible-owns-host-portainer-owns-apps.md)).
 - **Zero clicks in Portainer.** Ansible creates its admin account, Git source and stacks through Portainer's API, with secrets from Ansible Vault ([ADR 0006](docs/adr/0006-portainer-admin-setup-token.md)).
 - **Remote access through one port.** A WireGuard tunnel for my phone, with split tunneling and Pi-hole as its DNS. Each phone makes its own key pair, so its private key never leaves it, and Git holds only public keys ([ADR 0009](docs/adr/0009-wireguard-remote-access.md)).
 - **Recoverable, and proven.** Nightly backups of every volume that holds state, a tested restore runbook, and a timed disaster-recovery drill ([disaster recovery](docs/runbooks/disaster-recovery.md)).
 - **Tested before production.** Every change runs on a Hyper-V VM, from zero, before it touches the real server ([ADR 0007](docs/adr/0007-test-vm-on-hyper-v.md)).
-- **Written down.** A build log for every week, ten architecture decision records, runbooks for the cutover, restore, disaster recovery, WireGuard and Pocket News, and a security baseline that says how to verify each control.
+- **Written down.** A build log for every week, eleven architecture decision records, runbooks for the cutover, restore, disaster recovery, WireGuard and Pocket News, and a security baseline that says how to verify each control.
 
 ## Architecture
 
@@ -148,7 +148,7 @@ Every control, how to check it on a running server, and the risks accepted along
 | [Getting started](docs/getting-started.md) | Install, secrets, HTTPS, remote access, backups and CI in detail |
 | [Security baseline](docs/security-baseline.md) | Controls, how to verify them, accepted risks and known gaps |
 | [Runbooks](docs/runbooks/) | [Cutover](docs/runbooks/cutover.md) · [Restore](docs/runbooks/restore.md) · [Disaster recovery](docs/runbooks/disaster-recovery.md) · [WireGuard](docs/runbooks/wireguard.md) · [Pocket News](docs/runbooks/pocket-news.md) |
-| [Architecture decisions](docs/adr/) | Ten ADRs, from keeping `sudo-rs` to the Pocket News daily paper |
+| [Architecture decisions](docs/adr/) | Eleven ADRs, from keeping `sudo-rs` to the Pocket News daily paper and its status file |
 | [Build logs](docs/build-log/) | What I did each week, what broke and how I fixed it |
 | [Network](docs/network/) | [IP plan](docs/network/ip-plan.md) · [Topology](docs/network/current-topology.md) · [Migration runbook](docs/network/migration-runbook.md) |
 
@@ -183,7 +183,7 @@ Every control, how to check it on a running server, and the risks accepted along
 ```text
 homelab-as-code/
 ├── playbooks/      site.yml (builds the server), pki.yml (private CA), backup-pull.yml
-├── roles/          base · docker · dns_host · wireguard_host · portainer · portainer_stacks · backup
+├── roles/          base · docker · dns_host · wireguard_host · portainer · portainer_stacks · backup · homelab_status
 ├── stacks/         Compose files Portainer deploys: dns, proxy, vpn, news
 ├── inventories/    test (Hyper-V VM) and prod (ThinkPad), each with its own Vault
 ├── docs/           ADRs, runbooks, build logs, network docs, security baseline

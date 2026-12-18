@@ -7,7 +7,7 @@
 #   python3 stacks/news/app/build.py check
 #
 # The paper is printed in this order:
-#   cover (lead headline) -> summary -> lead story -> sections, top to bottom -> glossary
+#   cover (lead headline) -> summary -> My Day -> lead story -> sections, top to bottom -> glossary
 #
 # Ratings are copied by hand from allsides.com and adfontesmedia.com.
 # Record the date you checked each one, and recheck them every few months.
@@ -26,6 +26,26 @@ max_images_per_article: 2
 
 summary_title: "Today's Reading"
 glossary_title: "Glossary of Sources"
+
+# My Day: a short personal page between the summary and the lead story.
+# Remove this block to print the paper without it.
+my_day:
+  title: "My Day"
+  weather:                  # National Weather Service (api.weather.gov): free, no key
+    place: "Kingston, TN"
+    # The town center, rounded to 2 decimals. The repo is public: never a home
+    # address or precise coordinates (check refuses more than 2 decimals).
+    lat: 35.88
+    lon: -84.51
+    timeout_seconds: 5      # each request (there are three)
+    total_seconds: 10       # past this: "Weather unavailable this morning", and the paper goes on
+  homelab:                  # written at 04:20 by the homelab_status role (ADR 0011)
+    status_file: /status/status.json   # the news stack mounts /opt/homelab/status here, read-only
+    max_age_hours: 2        # older, missing or unreadable: "Homelab status unavailable"
+    # A line says CHECK, with details under it, when:
+    disk_check_pct: 85      # a disk is at least this full
+    cert_check_days: 30     # the certificate has fewer days left than this
+    backup_max_age_hours: 26  # the last backup is older than this (or failed)
 
 # Notes printed at the top of the glossary.
 rating_notes:

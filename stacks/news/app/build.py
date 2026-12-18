@@ -1264,10 +1264,15 @@ def verify_layout(book):
                 problems.append(f"the glossary counts {m.group(1) if m else '?'} for {name}, "
                                 f"the book has {in_book.get(name, 0)}")
 
-    # Section pages: the banner names the section, so Calibre's heading under it is gone.
+    # Section pages: the banner names the section, so Calibre's heading under it is gone;
+    # and a section in the reading order has at least one article.
     for _, p in linear:
-        if book.xml(p).xpath('//*[contains(concat(" ", normalize-space(@class), " "), " calibre_feed_title ")]'):
+        root = book.xml(p)
+        if root.xpath('//*[contains(concat(" ", normalize-space(@class), " "), " calibre_feed_title ")]'):
             problems.append(f"{p}: the section name is repeated under the banner")
+        for ul in root.xpath('//x:ul[@class="calibre_feed_list"]', namespaces=NS):
+            if not ul.xpath("x:li", namespaces=NS):
+                problems.append(f"{p}: an empty section")
 
     # Source links: break spaces in the visible text only, never in the href.
     for _, p in book.spine_paths():
@@ -1304,35 +1309,71 @@ def verify_layout(book):
     return problems, lines
 
 
-def verify_epub(path, paper):
-    """Every rule the X4 and the paper's neutrality need, checked in the finished file."""
-    book = Epub(path)
-    problems, lines = [], []
-    images = 0
+def verify_safety(path):
+    """The X4-safety checks: a readable EPUB, images the X4 can decode, no fonts.
+
+    Returns (errors, lines, images, book); each error is (file or None, message), and book is
+    None if the file can't be read at all. These protect the reader itself: the build repairs
+    what it can and stops only if one is still there."""
+    errors, lines, images = [], [], 0
+    try:
+        with zipfile.ZipFile(path) as z:
+            infos = z.infolist()
+            if not infos or infos[0].filename != "mimetype" or infos[0].compress_type != zipfile.ZIP_STORED \
+                    or z.read("mimetype") != b"application/epub+zip":
+                errors.append((None, "the mimetype entry isn't first, stored and 'application/epub+zip'"))
+        book = Epub(path)
+    except Exception as e:  # noqa: BLE001 - any failure here means the file can't be read as an EPUB
+        return [(None, f"not a readable EPUB: {e}")], lines, images, None
+
+    strict = book.etree.XMLParser(resolve_entities=False)
+    for it in book.items():
+        if book.full(it.get("href")) not in book.files:
+            errors.append((None, f"manifest lists a missing file: {it.get('href')}"))
+    ids = {it.get("id") for it in book.items()}
+    refs = book.spine.findall("opf:itemref", NS)
+    if not refs:
+        errors.append((None, "the spine is empty"))
+    for ref in refs:
+        if ref.get("idref") not in ids:
+            errors.append((None, f"spine item {ref.get('idref')} isn't in the manifest"))
+    for _, p in book.spine_paths():
+        if p in book.files:
+            try:
+                book.etree.fromstring(book.files[p], strict)
+            except book.etree.XMLSyntaxError as e:
+                errors.append((None, f"{p} isn't well-formed XHTML: {e}"))
+
     for name, data in sorted(book.files.items()):
         low = name.lower()
         if low.endswith(FONT_EXT):
-            problems.append(f"font file in the book: {name}")
+            errors.append((name, f"font file in the book: {name}"))
         if low.endswith(IMAGE_EXT) or data[:2] == b"\xff\xd8" or data[:8] == b"\x89PNG\r\n\x1a\n":
             images += 1
             info = jpeg_info(data)
             if not info:
-                problems.append(f"not a JPEG: {name}")
+                errors.append((name, f"not a JPEG: {name}"))
                 continue
             kind = {0xC0: "baseline", 0xC2: "progressive"}.get(info["sof"], f"SOF{info['sof'] - 0xC0}")
             lines.append(f"  {name}: {kind}, {info['components']} component(s), {info['width']}x{info['height']}")
             if info["sof"] != 0xC0:
-                problems.append(f"{name}: {kind} JPEG, not baseline")
+                errors.append((name, f"{name}: {kind} JPEG, not baseline"))
             if info["components"] != 1:
-                problems.append(f"{name}: {info['components']} colour components, not grayscale")
+                errors.append((name, f"{name}: {info['components']} colour components, not grayscale"))
             if info["width"] > 480 or info["height"] > 800:
-                problems.append(f"{name}: {info['width']}x{info['height']} is larger than 480x800")
+                errors.append((name, f"{name}: {info['width']}x{info['height']} is larger than 480x800"))
         if low.endswith(".css") and re.search(rb"@font-face", data, re.I):
-            problems.append(f"@font-face in {name}")
+            errors.append((name, f"@font-face in {name}"))
     for it in book.items():
         if it.get("media-type", "").startswith(FONT_TYPES):
-            problems.append(f"font in the manifest: {it.get('href')}")
+            errors.append((book.full(it.get("href")), f"font in the manifest: {it.get('href')}"))
+    return errors, lines, images, book
 
+
+def verify_content(book, paper):
+    """The content checks: neutrality rules, balance, counts and layout. Warnings only:
+    the paper always publishes (ADR 0010)."""
+    warnings = []
     rules = paper.get("skip", {})
     buckets = {b: 0 for b in BUCKETS}
     articles = 0
@@ -1343,21 +1384,31 @@ def verify_epub(path, paper):
             url = a.get("href", "")
             for pat in rules.get("url_patterns", []):
                 if re.search(pat, url, re.I):
-                    problems.append(f"skipped content in the book ({pat}): {url}")
+                    warnings.append(f"skipped content in the book ({pat}): {url}")
         for h in root.xpath('//x:h1[@class="pn-headline"]', namespaces=NS):
             title = "".join(h.itertext())
             for pat in rules.get("title_patterns", []):
                 if re.search(pat, title, re.I):
-                    problems.append(f"skipped headline in the book ({pat}): {title}")
+                    warnings.append(f"skipped headline in the book ({pat}): {title}")
         # Calibre renames classes it has no rule for, so read the rating from the byline text.
         for by in root.xpath('//x:p[@class="pn-byline"]', namespaces=NS):
             m = re.search(r"AllSides: (Lean Left|Lean Right|Left|Right|Center)", "".join(by.itertext()))
             if m:
                 buckets[ALLSIDES[m.group(1)]] += 1
     if len(set(buckets.values())) > 1:
-        problems.append(f"Politics is unbalanced: {buckets}")
-    layout_problems, layout_lines = verify_layout(book)
-    problems += layout_problems
+        warnings.append(f"Politics is unbalanced: {buckets}")
+    layout_warnings, layout_lines = verify_layout(book)
+    warnings += layout_warnings
+    return warnings, articles, buckets, layout_lines
+
+
+def verify_epub(path, paper):
+    """Every rule, checked in the finished file. Returns (errors, warnings, report):
+    errors are X4-safety problems (file, message); warnings are content problems."""
+    errors, image_lines, images, book = verify_safety(path)
+    if book is None:
+        return errors, [], [f"File:     {os.path.basename(path)}", "Not a readable EPUB"]
+    warnings, articles, buckets, layout_lines = verify_content(book, paper)
 
     title = book.opf.find(".//dc:title", NS)
     series = book.opf.find(".//opf:meta[@name='calibre:series']", NS)
@@ -1377,10 +1428,52 @@ def verify_epub(path, paper):
         f"{', '.join(f'{BUCKET_LABEL[b]} {n}' for b, n in buckets.items())}",
         *layout_lines,
         f"Images:   {images}",
-        *lines,
-        f"Fonts:    {'none' if not any('font' in x for x in problems) else 'FOUND'}",
+        *image_lines,
+        f"Fonts:    {'none' if not any('font' in m for _, m in errors) else 'FOUND'}",
     ]
-    return problems, report
+    return errors, warnings, report
+
+
+def drop_image(book, target):
+    """Take one image out of the book, with every <img> or SVG <image> that shows it."""
+    for name in [n for n in book.files if n.lower().endswith((".xhtml", ".html", ".htm"))]:
+        root = book.xml(name)
+        hits = [el for el in root.xpath("//x:img|//svg:image", namespaces=NS)
+                if _resolve(name, el.get("src") or el.get(f"{{{NS['xlink']}}}href") or "") == target]
+        for el in hits:
+            _drop(el)
+        if hits:
+            book.put_xml(name, root)
+    for meta in book.opf.findall(".//opf:meta[@name='cover']", NS):
+        it = book.item_by_id(meta.get("content"))
+        if it is not None and book.full(it.get("href")) == target:
+            meta.getparent().remove(meta)
+    book.remove_file(target)
+
+
+def repair_epub(path, errors):
+    """Fix the X4-safety errors that can be fixed: drop a bad image, remove fonts and @font-face.
+    Returns what was done; problems with no file (a broken EPUB) can't be repaired here."""
+    book = Epub(path)
+    done = []
+    for name in sorted({n for n, _ in errors if n}):
+        if name not in book.files:
+            continue
+        low = name.lower()
+        if low.endswith(".css"):
+            css = book.files[name].decode("utf-8", "replace")
+            book.files[name] = re.sub(r"@font-face\s*\{[^}]*\}", "", css, flags=re.I).encode("utf-8")
+            done.append(f"removed @font-face from {name}")
+        elif low.endswith(FONT_EXT) or (book.item_by_path(name) is not None and
+                                        book.item_by_path(name).get("media-type", "").startswith(FONT_TYPES)):
+            book.remove_file(name)
+            done.append(f"removed font {name}")
+        else:
+            drop_image(book, name)
+            done.append(f"dropped image {name}")
+    if done:
+        book.save(path)
+    return done
 
 
 # --------------------------------------------------------------------------
@@ -1612,13 +1705,24 @@ def cmd_build(args):
             pp = postprocess_epub(out, banners, singles, int(paper.get("max_images_per_article", 2)),
                                   final_plan=plan, remove_urls={a["url"] for a in trimmed}, notes=notes)
             log(f"post-processing: {pp}")
-            problems, report = verify_epub(out, paper)
+            # The paper always publishes: content problems are warnings. X4-safety problems are
+            # repaired (a bad image dropped, fonts removed); only one that survives the repair stops it.
+            errors, warnings, report = verify_epub(out, paper)
             for line in report:
                 log(line)
-            if problems:
-                for p in problems:
-                    log(f"VERIFY FAILED: {p}")
-                raise RuntimeError("the EPUB failed verification")
+            if errors:
+                for _, msg in errors:
+                    log(f"X4-SAFETY: {msg}")
+                for done in repair_epub(out, errors):
+                    log(f"repair: {done}")
+                errors, warnings, report = verify_epub(out, paper)
+                if errors:
+                    for _, msg in errors:
+                        log(f"VERIFY FAILED after repair: {msg}")
+                    raise RuntimeError("the EPUB isn't safe for the X4, even after repair")
+                log("repair: the EPUB passes the X4-safety checks now")
+            for w in warnings:
+                log(f"VERIFY WARNING: {w}")
 
             if args.out:
                 os.makedirs(args.out, exist_ok=True)
@@ -1637,7 +1741,7 @@ def cmd_build(args):
                     calibredb("remove", "--permanent", ",".join(old))
                     log(f"deleted {len(old)} old issue(s)")
                 state.update(last_issue=issue, last_success=date.isoformat(),
-                             last_result=f"ok: {plan['article_count']} articles",
+                             last_result=f"ok: {plan['article_count']} articles, {len(warnings)} warning(s)",
                              failed_feeds=[f["feed"] for f in plan["failed_feeds"]])
                 write_state(state)
             log(f"done: {title}, {plan['article_count']} articles, "
@@ -1655,12 +1759,19 @@ def cmd_build(args):
 
 def cmd_verify(args):
     paper = load_paper(args.paper)
-    problems, report = verify_epub(args.epub, paper)
+    errors, warnings, report = verify_epub(args.epub, paper)
     print("\n".join(report))
-    for p in problems:
-        print(f"FAIL {p}")
-    print("OK: every check passed" if not problems else f"{len(problems)} problem(s)")
-    return 1 if problems else 0
+    for w in warnings:
+        print(f"WARN {w}")
+    for _, msg in errors:
+        print(f"FAIL {msg}")
+    if errors:
+        print(f"{len(errors)} X4-safety problem(s), {len(warnings)} warning(s)")
+    elif warnings:
+        print(f"OK for the X4, with {len(warnings)} content warning(s)")
+    else:
+        print("OK: every check passed")
+    return 1 if errors else 0
 
 
 def main(argv=None):

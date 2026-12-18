@@ -1,6 +1,6 @@
 # Week 12: Pocket News, a daily newspaper for the e-reader
 
-**Date:** 17 Dec 2026 · **Status:** in progress: tested on the test VM from the `week-12` branch; production rollout under way (17 Dec, evening); the X4 check and the first unattended firing haven't happened yet
+**Date:** 17 Dec 2026 · **Status:** in progress: live on production since 17 Dec (issue No. 1 built by hand and loaded on the X4); the first unattended 04:30 firing and the rest of the X4 checks are pending
 
 ## Goal
 
@@ -45,9 +45,19 @@ All in [ADR 0010](../adr/0010-pocket-news.md):
 
 `site.yml` with `-e portainer_stacks_git_ref=refs/heads/week-12` created the `news` stack, and Portainer built the image from the branch. A later push was picked up, rebuilt and redeployed by Portainer on its own in about 3 minutes, so `build:` in a Git stack works on Portainer CE 2.45.4. The manual build put `Pocket News — Thursday, 17 December 2026` in the library as issue 1, and from the desktop, through the VM's NPM, the OPDS catalog listed it under "By Newest" and downloaded it (`application/epub+zip`, 599 KB).
 
-### Production rollout (17 Dec, in progress)
+### Production rollout (17 Dec, evening)
 
-Decided on the evening of 17 Dec: merge and roll out to production tonight, then test the X4 against production instead of the test VM. The first unattended 04:30 firing is checked on production on 18 Dec, not on the VM. The order: merge (Portainer redeploys `dns` with the new host entry), `site.yml` against prod (creates the `news` stack), the NPM proxy host, then issue No. 1 built by hand. Results go here once they're in.
+Decided on the evening of 17 Dec: merge and roll out to production tonight, then test the X4 against production instead of the test VM. The first unattended 04:30 firing is checked on production on 18 Dec, not on the VM.
+
+- **Merge:** PR #7 squash-merged to `main` as `c8d6400`. Portainer's Git poll then redeployed `dns`, `proxy` and `vpn` (each "Updated" 22:30:40–43). Only Pi-hole restarted, and it came back healthy; `npm`, `unbound` and `wireguard` didn't restart.
+- **`site.yml`, first run:** Docker was 29.10.1. `base : Update apt cache and upgrade all packages` moved it to 29.10.2, and `portainer_stacks : Create each missing stack` then failed with HTTP 500 on `news` (the other three stacks were skipped as existing). Recap `ok=52 changed=1 failed=1`: the Portainer socket gap, now seen on production.
+- **`docker restart portainer`,** then **`site.yml`, second run:** the apt task `ok`, "Create each missing stack" changed one item (`news`). Recap `ok=59 changed=1 failed=0`. Docker stayed at 29.10.2.
+- **The `news` stack:** created in Portainer at 22:39:17. Portainer built `homelab/pocket-news:1.0.0` in the background (Calibre's checksum `OK`, layer export 74 s), and logged `Volume news_library Created`, `Container news Started` and `Stack deployment successful` at 22:41. The build took about 2 minutes on the ThinkPad; the container was `Up (healthy)`.
+- **DNS:** `nslookup news.home.arpa 192.168.77.10` returns `192.168.77.10`.
+- **NPM:** proxy host `news.home.arpa` → `http://news:8080`, added by hand at 22:44:59; NPM shows it HTTP Only, Public, Online. `curl --resolve news.home.arpa:80:192.168.77.10 http://news.home.arpa/opds` returns the calibre OPDS catalog with "By Newest".
+- **Issue No. 1, built by hand:** `scheduler.py next` gave 2026-12-18 04:30 −05:00 with the retry at 05:00. `build.py build` built "Pocket News — Thursday, 17 December 2026", issue 1, with all 27 feeds ok. One article (The Hill) failed to download on pass 1, and pass 2 chose a replacement. Result: `Pocket-News-2026-12-17.epub`, series "Pocket News" #1, 30 articles with source lines, Politics 3 / 3 / 3, 26 images (cover 480×800), no fonts; `done: … 30 articles, 0 failed feed(s), 17 skipped`. Post-processing: 17 images kept, 2 small and 25 extra dropped, 0 unreadable, 5 pages moved. `calibredb list`: id 1, series_index 1.0.
+- **Read-only checks afterwards:** `build.py verify` on the production EPUB passes (26 images, all `baseline, 1 component(s)`, ≤480×800; no fonts; Politics 3 / 3 / 3). `docker logs news` shows no errors. `state.json` records `last_issue: 1`, `last_success: 2026-12-17`, no failed feeds.
+- **The X4:** the issue loaded on the X4. The order of the paper and the banners, the outlet lines and source links, and the cover on the sleep screen are unverified so far.
 
 ### Wiring
 
@@ -70,8 +80,11 @@ Decided on the evening of 17 Dec: merge and roll out to production tonight, then
 - [x] After `docker restart news` the library is still there and the next run is 04:30 EST
 - [ ] The scheduler actually fires at 04:30 (first chance: 18 Dec, checked on production)
 - [x] A second `site.yml` run reports `changed=0` (`ok=57 changed=0`)
-- [ ] Production: `news` stack created, `news.home.arpa` resolves and is proxied, issue No. 1 built
-- [ ] On the X4 (mine), against production: OPDS server added, issue downloaded, cover shown while asleep
+- [x] Production: `news` stack created (on the second `site.yml` run, `failed=0`), `news.home.arpa` resolves and is proxied, issue No. 1 built by hand; `verify` passes on it
+- [x] On the X4 (mine), against production: issue No. 1 loaded
+- [ ] On the X4: the order of the paper and the banners (unverified)
+- [ ] On the X4: each article's outlet line and source link (unverified)
+- [ ] On the X4: the cover shown while asleep (unverified)
 
 ## What broke and how I fixed it
 
@@ -85,10 +98,20 @@ Decided on the evening of 17 Dec: merge and roll out to production tonight, then
 8. **Kotaku's article pages refuse Calibre** (HTTP 403), though its feed works. Its articles are now replaced by the second pass each day; a better Play feed is an open question.
 9. **Portainer lost the Docker socket after `site.yml` upgraded Docker** (29.10.1 → 29.10.2). Live restore kept Portainer running, but it bind-mounts the socket *file*, and the restarted daemon made a new one, so stack creation failed with HTTP 500 "Cannot connect to the Docker daemon". `docker restart portainer` fixed it. Not caused by this stack: any Docker upgrade does it (see the security baseline's known gaps).
 10. **No Calibre on the control node.** Docker Desktop's WSL integration is off for this distro, and the test VM was off, so everything Calibre does (the recipe, `ebook-convert`, `calibre-server`) is first run on the VM.
+11. **The socket gap again, on production.** The first prod `site.yml` run upgraded Docker to 29.10.2 and "Create each missing stack" failed with HTTP 500 on `news`. `docker restart portainer` and a second run created the stack.
+
+## Open items
+
+- **Formatting changes:** I'll describe them on another day. Nothing to change until then.
+- **The Hill:** one article page failed on pass 1 of the first production build, and the replacement worked. Watch it alongside Kotaku (whose pages refuse Calibre; it didn't fail that night).
+- **A Kotaku replacement** for Play: to be proposed and approved.
+- **Download file name:** it comes from calibre-server (`Pocket News — Thursday, 17 Dec - Pocket News_1.epub`), not `Pocket-News-YYYY-MM-DD.epub`, which is the name the build gives it.
+- **Portainer socket gap:** now seen on production as well as the VM, the strongest case yet for fixing it (mount `/var/run`, or restart Portainer after a Docker upgrade). It touches roles, so it gets its own change.
+- **Portainer 2.45.6:** a patch release on the 2.45 LTS line. Calendar upkeep, on its own day: test VM first, after reading the upstream changes.
+- **Test VM cleanup:** restore checkpoint `10-v2.1.0-main`, run `site.yml` from `main`, and only then delete the `week-12` branch (the VM's `news` stack still tracks it).
+- **Backups:** `news_library` stays out of `backup_volumes` for now (decided 17 Dec, as ADR 0010 says); revisit another day.
 
 ## Notes for later
 
 - Recheck the AllSides ratings on allsides.com by hand, and every rating every few months.
-- The download's file name comes from calibre-server (`Pocket News — Thursday, 17 Dec - Pocket News_1.epub`), not `Pocket-News-YYYY-MM-DD.epub`, which is the name the build gives it.
-- Mount `/var/run` (or restart Portainer after a Docker upgrade) so a Docker upgrade can't leave Portainer without its socket.
 - Optional HTTPS for `news.home.arpa`: a `pki.yml` SAN change and a re-upload to NPM.

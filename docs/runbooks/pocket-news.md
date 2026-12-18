@@ -62,7 +62,7 @@ Work down the list; each step rules out one layer.
 5. **`ebook-convert failed`** with a Qt or library error after an image change: the Dockerfile's package list is missing something Calibre needs. Roll back the change.
 6. **The issue is in the library but the reader doesn't see it:**
    - `curl -s http://news.home.arpa/opds | head` from another machine should return XML. If it doesn't, check the NPM proxy host (below) and `dig news.home.arpa @192.168.77.10`.
-   - Pull down to refresh the catalog in the reader; CrossInk and Readest don't refresh on their own.
+   - Reopen the catalog on the X4; CrossInk doesn't refresh it on its own.
 
 ## Nginx Proxy Manager proxy host (once per server)
 
@@ -78,26 +78,8 @@ NPM's hosts aren't in Git ([ADR 0005](../adr/0005-private-ca.md)); this one is r
 
 The name itself comes from Pi-hole (`news.home.arpa` in `FTLCONF_dns_hosts`, `stacks/dns/compose.yaml`).
 
-## Read it on the devices
-
-### Xteink X4 (CrossInk)
+## Read it on the X4
 
 1. **Settings → System → OPDS Servers → add a server.** Name `Pocket News`, URL `http://news.home.arpa/opds`, no username or password. If the X4 won't resolve the name, it isn't using Pi-hole for DNS; check that it got its address from Pi-hole's DHCP.
 2. **File Transfer → OPDS → Pocket News.** Open the newest issue (newest first under "By date", or under the `Pocket News` series) and download the EPUB.
 3. Open it. The cover is the front page and shows while the X4 sleeps.
-
-### iPhone, in Safari (at home, or away with the WireGuard tunnel on)
-
-1. Away from home, turn on the `homelab` tunnel in the WireGuard app first.
-2. Open `http://news.home.arpa` in Safari (type the `http://`).
-3. Tap the newest issue, then **Download** → **EPUB**.
-4. Tap the download, then **Share → Books**. It opens in Apple Books.
-
-### iPhone, in Readest
-
-1. Install **Readest – eBook Reader** (Bilingify LLC, free) from the App Store.
-2. Library → **OPDS** → add a catalog: name `Pocket News`, URL `http://news.home.arpa/opds`, no login.
-3. Open the catalog, choose the newest issue and download it. To get each issue without asking, subscribe to the catalog (auto-download, in Readest's code since mid-2026). When it checks for new entries is unverified; expect it to be when the app is opened, since iOS rarely lets apps run in the background.
-4. Away from home, turn the WireGuard tunnel on before opening Readest.
-
-If Readest can't load `http://` on the iPhone, the fallback is the HTTPS route in ADR 0010, decision 6.

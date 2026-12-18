@@ -38,7 +38,7 @@
 | [Nginx Proxy Manager](https://nginxproxymanager.com/) | 2.17.1 | HTTPS for every admin page, with certificates from a private CA |
 | [Portainer CE](https://www.portainer.io/) | 2.45.4 LTS | Deploys the app stacks from this repo and redeploys them when `main` changes |
 | [WireGuard](https://www.wireguard.com/) | `procustodibus/wireguard` v1.0.20260223 | Remote access: my phone reaches the LAN and uses Pi-hole from any network |
-| [Calibre](https://calibre-ebook.com/) (Pocket News) | 9.20.0, image built from [`stacks/news/`](stacks/news/) | A daily newspaper: builds one EPUB from RSS feeds at 04:30 and serves it over OPDS to my e-reader and phone *(Week 12, in testing)* |
+| [Calibre](https://calibre-ebook.com/) (Pocket News) | 9.20.0, image built from [`stacks/news/`](stacks/news/) | A daily newspaper: builds one EPUB from RSS feeds at 04:30 and serves it over OPDS to my Xteink X4 e-reader *(Week 12, in testing)* |
 
 Images are pinned by version, and Unbound, Nginx Proxy Manager and WireGuard also by digest. The news image is built from a Debian base pinned by digest, with Calibre checked against its published SHA-512.
 
@@ -70,7 +70,7 @@ flowchart LR
         wireguard["WireGuard<br/>VPN"]
         news["Pocket News<br/>Calibre, OPDS"]
     end
-    reader["E-reader, phone"]
+    reader["Xteink X4<br/>e-reader"]
     feeds(["RSS feeds"])
     github[("GitHub<br/>this repo")]
     internet(["Root and TLD<br/>name servers"])
@@ -156,7 +156,7 @@ Every control, how to check it on a running server, and the risks accepted along
 
 - [x] **v2.0.0**: Pi-hole, Unbound, Nginx Proxy Manager and Portainer, built by Ansible, in production on 28 Nov 2026 ([release notes](https://github.com/R-Garren/homelab-as-code/releases/tag/v2.0.0))
 - [x] **v2.1.0**: WireGuard remote access, in production on 5 Dec 2026 ([release notes](https://github.com/R-Garren/homelab-as-code/releases/tag/v2.1.0))
-- [ ] **Week 12:** Pocket News, a daily EPUB newspaper from balanced, fact-reporting RSS feeds, served over OPDS to an e-reader and the phone ([build log](docs/build-log/week-12.md), [ADR 0010](docs/adr/0010-pocket-news.md))
+- [ ] **Week 12:** Pocket News, a daily EPUB newspaper from balanced, fact-reporting RSS feeds, served over OPDS to an e-reader ([build log](docs/build-log/week-12.md), [ADR 0010](docs/adr/0010-pocket-news.md))
 - [ ] **Later:** network segmentation with VLANs as a separate project ([segmentation plan](docs/network/segmentation-plan.md))
 
 <details>

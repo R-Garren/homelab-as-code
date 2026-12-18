@@ -4,7 +4,7 @@
 
 ## Goal
 
-Read balanced, fact-based news instead of watching it. Every morning the server builds one EPUB from RSS feeds (a lead story and five sections, about 30 articles) and serves it over OPDS, so the Xteink X4 can download it, with my iPhone as the backup reader. Source choice and neutrality matter as much as the code.
+Read balanced, fact-based news instead of watching it. Every morning the server builds one EPUB from RSS feeds (a lead story and five sections, about 30 articles) and serves it over OPDS, so the Xteink X4 can download it. Source choice and neutrality matter as much as the code.
 
 | Measure | Target | Result so far |
 | --- | --- | --- |
@@ -21,7 +21,7 @@ All in [ADR 0010](../adr/0010-pocket-news.md):
 
 - **Feeds, chosen with ratings.** Claude proposed feeds per section and checked each one live (current items, free to read). Ad Fontes scores were read from each outlet's page; AllSides refuses automated requests, so its ratings came from allsides.com search results and are marked for a recheck by hand. I approved the list, added a **Financial** section, kept the total at 30, and asked for the order: cover, summary, Politics, Financial, Technology, Science, Play, glossary.
 - **The cover is the front page.** It shows while the X4 sleeps, so it carries one lead headline, not one per section. The lead story is printed in full after the summary.
-- **Free and open source.** Every source reads without an account; everything in the image is open source (Calibre GPLv3, OFL fonts, Debian's Python packages). The recommended iPhone app, Readest, is AGPL-3.0.
+- **Free and open source.** Every source reads without an account; everything in the image is open source (Calibre GPLv3, OFL fonts, Debian's Python packages).
 - **Serving: option A.** `news.home.arpa` through Nginx Proxy Manager on port 80, plain HTTP, with a Pi-hole local DNS entry. No new published port.
 
 ## What I did
@@ -31,8 +31,7 @@ All in [ADR 0010](../adr/0010-pocket-news.md):
 - **Feeds:** 87 candidate feeds tested with `curl` (68 for the first five sections, 19 for Financial), then one article from most of them fetched to look for paywalls. AP (403) and Reuters (401) have no usable public feed; The Verge is metered (`isAccessibleForFree: false`); MarketWatch articles return 401. The approved list is in `paper.yaml`, and why each one is there is in the ADR.
 - **The lead feed:** BBC World's items aren't in date order, so its feed follows the editors' ranking. It goes first.
 - **Building from Git in Portainer:** Portainer's FAQ page on building images from Git stacks returns 404 now, and third-party write-ups call the feature incomplete. It's chosen anyway (ADR 0010, decision 4), with a test on the VM before the merge.
-- **iPhone app:** Readest's App Store listing (0.12.26, 27 Nov 2026) and its source on GitHub: OPDS and Calibre support, OPDS subscriptions with auto-download, no App Transport Security exception in its iOS `Info.plist`, but OPDS requests through a Rust HTTP client that ATS doesn't govern.
-- **The iPhone and the CA:** ADR 0005 and the Week 7 log say only the desktop trusts the private CA, so the phone uses plain HTTP too.
+- **iPhone dropped:** an iPhone reader (Safari, and Readest over OPDS) was researched, then dropped on 17 Dec to focus on the X4 alone.
 
 ### The stack (`stacks/news/`)
 
@@ -53,7 +52,7 @@ All in [ADR 0010](../adr/0010-pocket-news.md):
 
 - [x] `ansible-lint` (production profile): 0 failures, 0 warnings
 - [x] `build.py check`: paper.yaml OK, 5 sections, 27 feeds, up to 30 articles
-- [x] Live `plan`: 30 articles, Politics 3/3/3, 17 opinion/analysis/video/deals items skipped, 1 failed feed (Mashable, 403) skipped without stopping the plan
+- [x] Live `plan`: 30 articles, Politics 3/3/3, 17 opinion/analysis/video/deals items skipped, 1 failed feed (Mashable, 403) skipped without stopping the plan; Mashable then replaced by Kotaku
 - [x] Failure test with fake feeds: three feeds down, opinion, `Analysis:` and sponsored items skipped, Politics cut to 1/1/1 to stay equal
 - [x] Post-processing and `verify` on a test EPUB: every image baseline, 1 component, ≤480×800; 1×1 and third images dropped; fonts and `@font-face` removed; summary first; banners in
 - [x] Scheduler: 04:30 local before and after both DST changes (08:30Z in summer, 09:30Z in winter); a restart at 04:45 still gets the 05:00 retry
@@ -62,16 +61,15 @@ All in [ADR 0010](../adr/0010-pocket-news.md):
 - [ ] `http://news.home.arpa/opds` lists the issue from the desktop, and the web page downloads the EPUB
 - [ ] The scheduler fires at 04:30 on the VM and again after `docker restart news`
 - [ ] A second `site.yml` run reports `changed=0`
-- [ ] On the devices (mine): X4 download and sleep cover, Safari to Books, Readest over HTTP, all at home and over WireGuard
+- [ ] On the X4 (mine): OPDS server added, issue downloaded, cover shown while asleep
 
 ## What broke and how I fixed it
 
 1. **The image clean-up deleted the wrong thing first.** The reference scan counted the OPF manifest as a reference, so dropped images stayed in the zip. The manifest lists every file; only pages, the NCX, CSS and the OPF's guide count now.
-2. **Mashable's feed returns 403** to the build's own user agent (an earlier test with a browser-like one got through). The build doesn't pretend to be a browser, so the feed is skipped and named in the summary. A replacement for Play is open.
+2. **Mashable's feed returns 403** to the build's own user agent (an earlier test with a browser-like one got through). The build doesn't pretend to be a browser, so Mashable was replaced in Play by Kotaku, the tested backup (feed 200, 20 current items, full article pages).
 3. **No Calibre on the control node.** Docker Desktop's WSL integration is off for this distro, and the test VM was off, so everything Calibre does (the recipe, `ebook-convert`, `calibre-server`) is first run on the VM.
 
 ## Notes for later
 
 - Recheck the AllSides ratings on allsides.com by hand, and every rating every few months.
-- Replace Mashable in Play, or find out why its feed refuses non-browser clients.
 - Optional HTTPS for `news.home.arpa`: a `pki.yml` SAN change and a re-upload to NPM.

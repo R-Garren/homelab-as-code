@@ -227,9 +227,9 @@ sections:
       - name: Rock Paper Shotgun
         url: https://www.rockpapershotgun.com/feed
         outlet: Rock Paper Shotgun
-      - name: Mashable
-        url: https://mashable.com/feeds/rss/all
-        outlet: Mashable
+      - name: Kotaku
+        url: https://kotaku.com/feed
+        outlet: Kotaku
       - name: TechCrunch Social
         url: https://techcrunch.com/category/social/feed/
         outlet: TechCrunch

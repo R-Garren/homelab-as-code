@@ -126,13 +126,13 @@ Read-only checks on production over SSH.
     - The first run upgraded Docker to 29.10.2, and "Create each missing stack" failed with HTTP 500, the socket gap again.
     - After `docker restart portainer`, the second run created `news` (`ok=58 changed=1 failed=0`), and the container came up healthy.
   - **Checked afterwards:** the VM's Pi-hole answers `news.home.arpa`, and `systemctl --failed` lists 0 units.
+  - **New checkpoint:** `11-week-12-main`, taken after these checks.
   - **Deleted:** the `week-12` branch, remote and local (it was at `49eb763`; its tree was identical to `main`).
   - **Unverified:**
     - Each stack's Git ref before the restore: the VM was unreachable.
     - The refs now: expected `refs/heads/main`. `news` was created with no `-e`, and the other stacks came from a checkpoint already on `main`.
     - A further `site.yml` run reporting `changed=0`: not run.
     - Why the first run changed `wg0.conf`.
-    - Checkpoint `11-week-12-main`.
   - **Not re-added:** the VM's NPM host for `news.home.arpa`, which the checkpoint predates. The VM doesn't serve the X4.
 - **Backups:** `news_library` stays out of `backup_volumes` for now (decided 17 Dec, as ADR 0010 says); revisit another day.
 

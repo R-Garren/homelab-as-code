@@ -870,6 +870,24 @@ def trim_summary(book, printed_titles, notes=None):
     return dropped
 
 
+def trim_glossary(book, outlet_counts):
+    """Set each outlet's "In today's issue" count to the articles that are in the book."""
+    for _, p in book.spine_paths():
+        root = book.xml(p)
+        heads = root.xpath('//x:h2[@class="pn-glossary-outlet"]', namespaces=NS)
+        if not heads:
+            continue
+        for h2 in heads:
+            today = h2.getnext()
+            if today is not None and today.get("class") == "pn-glossary-today":
+                n = outlet_counts.get("".join(h2.itertext()).strip(), 0)
+                today.text = f"In today's issue: {n} article{'' if n == 1 else 's'}"
+                for child in list(today):
+                    today.remove(child)
+        book.put_xml(p, root)
+        return
+
+
 def remove_articles(book, urls):
     """Take whole articles out of the book: their folder (pages and images), spine, TOC and menu entries.
 
@@ -954,12 +972,16 @@ def postprocess_epub(path, banners, single_sections, max_images, final_plan=None
             book.put_xml(p, root)
 
     # 2b. The book holds the final article list: trimmed articles leave it, and the summary
-    #     lists only what's in it (after the last pass).
+    #     and the glossary count only what's in it (after the last pass).
     if final_plan is not None:
         report["articles_trimmed"] = remove_articles(book, set(remove_urls))
         final = ([final_plan["lead"]] if final_plan["lead"] else []) + \
             [a for s in final_plan["sections"] for a in s["articles"]]
         report["summary_entries_dropped"] = trim_summary(book, [a["title"] for a in final], notes)
+        counts = {}
+        for a in final:
+            counts[a["outlet"]] = counts.get(a["outlet"], 0) + 1
+        trim_glossary(book, counts)
         pages = [p for _, p in book.spine_paths()]
 
     # 3. Article images: drop small ones, keep at most max_images per page.
@@ -1224,6 +1246,23 @@ def verify_layout(book):
         m = re.search(r"(\d+) articles", edition)
         if not m or int(m.group(1)) != len(printed):
             problems.append(f"the edition line's count doesn't match the {len(printed)} articles: {edition!r}")
+
+    # Glossary: "In today's issue" counts the articles in the book, by their source lines.
+    in_book = {}
+    for _, p in book.spine_paths():
+        for s in book.xml(p).xpath('//x:p[@class="pn-source-outlet"]', namespaces=NS):
+            outlet = re.sub(r"^Source:\s*", "", "".join(s.itertext()).strip())
+            in_book[outlet] = in_book.get(outlet, 0) + 1
+    for _, p in book.spine_paths():
+        root = book.xml(p)
+        for h2 in root.xpath('//x:h2[@class="pn-glossary-outlet"]', namespaces=NS):
+            name, today = "".join(h2.itertext()).strip(), h2.getnext()
+            if today is None or today.get("class") != "pn-glossary-today":
+                continue
+            m = re.search(r"(\d+) article", "".join(today.itertext()))
+            if not m or int(m.group(1)) != in_book.get(name, 0):
+                problems.append(f"the glossary counts {m.group(1) if m else '?'} for {name}, "
+                                f"the book has {in_book.get(name, 0)}")
 
     # Section pages: the banner names the section, so Calibre's heading under it is gone.
     for _, p in linear:

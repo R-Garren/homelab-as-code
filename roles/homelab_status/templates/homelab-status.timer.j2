@@ -1,0 +1,11 @@
+# Managed by Ansible (role: homelab_status)
+[Unit]
+Description=Homelab status for Pocket News, before the 04:30 build
+
+[Timer]
+OnCalendar={{ homelab_status_schedule }}
+# If the machine was off at the scheduled time, run at next boot
+Persistent=true
+
+[Install]
+WantedBy=timers.target

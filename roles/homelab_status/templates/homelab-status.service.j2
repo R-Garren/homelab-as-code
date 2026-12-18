@@ -1,0 +1,17 @@
+# Managed by Ansible (role: homelab_status)
+[Unit]
+Description=Write the homelab status file for Pocket News
+Requires=docker.service
+After=docker.service
+
+[Service]
+# Runs once and exits (not a long-running daemon). Root: it reads Docker, the journal and
+# the backup folder. It only writes {{ homelab_status_dir }}/status.json.
+Type=oneshot
+Environment=HOMELAB_STATUS_CONFIG={{ homelab_status_config }}
+ExecStart=/usr/bin/python3 /usr/local/bin/homelab-status
+TimeoutStartSec=180
+# Light hardening: /usr, /boot and /etc read-only, a private /tmp, no privilege gain.
+ProtectSystem=full
+PrivateTmp=yes
+NoNewPrivileges=yes

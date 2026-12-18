@@ -1,0 +1,28 @@
+---
+# Where status.json is written. The news stack mounts this folder read-only at /status (ADR 0011).
+homelab_status_dir: /opt/homelab/status
+
+# The script's settings, written as JSON from templates/homelab-status.json.j2.
+homelab_status_config: /etc/homelab-status.json
+
+# systemd OnCalendar format. After the 04:00 automatic reboot, before the paper's 04:30 build.
+# Test it with: systemd-analyze calendar "<value>"
+homelab_status_schedule: "*-*-* 04:20:00"
+
+# Pi-hole: totals over 24 h come from FTL's long-term database, read-only, with no password.
+homelab_status_pihole_container: pihole
+homelab_status_pihole_db: /etc/pihole/pihole-FTL.db
+
+# WireGuard: peers are named from the inventory. Only names and PUBLIC keys reach the server.
+homelab_status_wireguard_container: wireguard
+homelab_status_wireguard_interface: wg0
+homelab_status_wireguard_peers: "{{ wireguard_host_peers | default([]) }}"
+
+# The certificate NPM serves on this port for this name (checked on 127.0.0.1).
+homelab_status_cert_host: npm.home.arpa
+homelab_status_cert_port: 443
+
+# Last night's backup. Keep these in step with the backup role.
+homelab_status_backup_dir: "{{ backup_dir | default('/var/backups/homelab') }}"
+homelab_status_backup_volumes: "{{ backup_volumes | default(['dns_pihole_data', 'proxy_npm_data', 'proxy_npm_letsencrypt', 'portainer_data']) }}"
+homelab_status_backup_unit: homelab-backup.service

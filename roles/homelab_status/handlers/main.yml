@@ -1,0 +1,16 @@
+---
+# Run in this order: systemd learns the units, the timer picks up its schedule,
+# then the service runs once so status.json is current right away.
+- name: Reload systemd for homelab status
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+
+- name: Restart homelab status timer
+  ansible.builtin.systemd_service:
+    name: homelab-status.timer
+    state: restarted
+
+- name: Run homelab status once
+  ansible.builtin.systemd_service:
+    name: homelab-status.service
+    state: started

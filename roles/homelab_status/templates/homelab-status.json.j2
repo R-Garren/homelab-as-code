@@ -1,0 +1,14 @@
+{{ {
+  "_managed": "Managed by Ansible (role: homelab_status). Local edits are overwritten.",
+  "status_dir": homelab_status_dir,
+  "pihole_container": homelab_status_pihole_container,
+  "pihole_db": homelab_status_pihole_db,
+  "wireguard_container": homelab_status_wireguard_container,
+  "wireguard_interface": homelab_status_wireguard_interface,
+  "wireguard_peers": homelab_status_wireguard_peers | map('dict2items') | map('selectattr', 'key', 'in', ['name', 'public_key']) | map('items2dict') | list,
+  "cert_host": homelab_status_cert_host,
+  "cert_port": homelab_status_cert_port | int,
+  "backup_dir": homelab_status_backup_dir,
+  "backup_volumes": homelab_status_backup_volumes,
+  "backup_unit": homelab_status_backup_unit,
+} | to_nice_json }}

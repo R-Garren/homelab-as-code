@@ -10,3 +10,4 @@
     - portainer
     - portainer_stacks
     - backup
+    - homelab_status

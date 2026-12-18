@@ -1495,6 +1495,8 @@ def verify_layout(book):
                    else "shown" if root.xpath('//x:p[@class="pn-myday-line"]', namespaces=NS) else "not configured")
         lines.append(f"My Day:   page {i + 1}, weather {weather}")
         break
+    else:
+        lines.append("My Day:   none")
     return problems, lines
 
 
@@ -1588,6 +1590,8 @@ def verify_content(book, paper):
         warnings.append(f"Politics is unbalanced: {buckets}")
     layout_warnings, layout_lines = verify_layout(book)
     warnings += layout_warnings
+    if paper.get("my_day") and "My Day:   none" in layout_lines:
+        warnings.append("paper.yaml has my_day, but the book has no My Day page (div.pn-myday)")
     return warnings, articles, buckets, layout_lines
 
 

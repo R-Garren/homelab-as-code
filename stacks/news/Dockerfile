@@ -38,16 +38,16 @@ RUN apt-get update \
  && apt-get autoremove -y \
  && rm -rf /var/lib/apt/lists/*
 
-# An unprivileged user owns the library; the image's /library seeds the named volume.
-RUN useradd --system --uid 10001 --home-dir /library --shell /usr/sbin/nologin news \
+# An unprivileged user owns the library (Debian already has a "news" user, uid 9); the image's /library seeds the named volume.
+RUN useradd --system --uid 10001 --home-dir /library --shell /usr/sbin/nologin pocketnews \
  && mkdir -p /library \
- && chown news:news /library
+ && chown pocketnews:pocketnews /library
 
 COPY app/ /app/
 COPY paper.yaml style.css /app/
 COPY fonts/ /app/fonts/
 
-USER news
+USER pocketnews
 WORKDIR /library
 EXPOSE 8080
 ENTRYPOINT ["/usr/bin/tini", "--", "python3", "/app/scheduler.py"]

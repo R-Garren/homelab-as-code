@@ -733,7 +733,7 @@ def _drop(el):
         _drop(parent)
 
 
-def convert_image(data):
+def convert_image(data, min_side=MIN_IMAGE_SIDE):
     """Any image -> grayscale baseline JPEG no larger than 480x800, or None if too small/unreadable."""
     from PIL import Image
 
@@ -743,7 +743,7 @@ def convert_image(data):
         img.load()
     except Exception:  # noqa: BLE001 - unreadable images are dropped
         return None, None
-    if img.width < MIN_IMAGE_SIDE or img.height < MIN_IMAGE_SIDE:
+    if img.width < min_side or img.height < min_side:
         return None, (img.width, img.height)
     if img.mode in ("RGBA", "LA", "P", "PA"):
         img = img.convert("RGBA")
@@ -781,7 +781,12 @@ def postprocess_epub(path, banners, single_sections, max_images):
         bars = root.xpath('//*[contains(concat(" ", normalize-space(@class), " "), " calibre_navbar ")]')
         for bar in bars:
             _drop(bar)
-        if bars:
+        # Calibre treats the link to the article's own page as a link to itself and rewrites
+        # it to a local path; the text still holds the real address, so put it back.
+        links = root.xpath('//x:p[@class="pn-source-link"]/x:a', namespaces=NS)
+        for a in links:
+            a.set("href", "".join(a.itertext()).strip())
+        if bars or links:
             book.put_xml(p, root)
 
     # 3. Article images: drop small ones, keep at most max_images per page.
@@ -823,7 +828,16 @@ def postprocess_epub(path, banners, single_sections, max_images):
         if changed or kept:
             book.put_xml(p, root)
 
-    # 4. Re-encode every image still referenced; delete the rest.
+    # 4. Calibre's masthead image is for Kindle (MOBI) periodicals only: drop it.
+    guide = book.opf.find("opf:guide", NS)
+    for ref in list(guide if guide is not None else []):
+        if ref.get("type") == "masthead":
+            guide.remove(ref)
+    for it in book.items():
+        if it.get("id") == "masthead" or "masthead" in posixpath.basename(it.get("href", "")).lower():
+            book.remove_file(book.full(it.get("href")))
+
+    # 5. Re-encode every image still referenced; delete the rest.
     # (The OPF manifest lists every file, so it doesn't count as a reference; its guide does.)
     referenced = set(cover_paths)
     referenced.update(book.full(r.get("href", "")) for r in book.opf.findall(".//opf:guide/opf:reference", NS))
@@ -843,8 +857,8 @@ def postprocess_epub(path, banners, single_sections, max_images):
         if p not in referenced or p not in book.files:
             book.remove_file(p)
             continue
-        jpeg, _ = used.get(p) or convert_image(book.files[p])
-        if jpeg is None:          # a referenced image we can't use (the cover, say): keep a blank-safe copy
+        jpeg, _ = used.get(p) or convert_image(book.files[p], min_side=0)   # the cover and other non-article images
+        if jpeg is None:          # unreadable: verify will report it
             continue
         new = p if p.lower().endswith((".jpg", ".jpeg")) else re.sub(r"\.[^./]+$", "", p) + ".jpg"
         while new != p and new in book.files:
@@ -873,7 +887,7 @@ def postprocess_epub(path, banners, single_sections, max_images):
             if book.full(ref.get("href", "")) in renames:
                 ref.set("href", posixpath.relpath(renames[book.full(ref.get("href"))], book.opf_dir or "."))
 
-    # 5. Page order: summary first, single-page sections without their one-line menu,
+    # 6. Page order: summary first, single-page sections without their one-line menu,
     #    and a banner at the top of each section.
     if book.ncx is not None:
         nav_map = book.ncx.find("ncx:navMap", NS)
@@ -1008,8 +1022,11 @@ def verify_epub(path, paper):
             for pat in rules.get("title_patterns", []):
                 if re.search(pat, title, re.I):
                     problems.append(f"skipped headline in the book ({pat}): {title}")
-        for span in root.xpath('//x:span[starts-with(@class, "pn-rating pn-bucket-")]', namespaces=NS):
-            buckets[span.get("class").rsplit("-", 1)[-1]] += 1
+        # Calibre renames classes it has no rule for, so read the rating from the byline text.
+        for by in root.xpath('//x:p[@class="pn-byline"]', namespaces=NS):
+            m = re.search(r"AllSides: (Lean Left|Lean Right|Left|Right|Center)", "".join(by.itertext()))
+            if m:
+                buckets[ALLSIDES[m.group(1)]] += 1
     if len(set(buckets.values())) > 1:
         problems.append(f"Politics is unbalanced: {buckets}")
 

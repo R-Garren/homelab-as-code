@@ -85,6 +85,7 @@ class PocketNews(BasicNewsRecipe):
         return xml_to_unicode(raw, strip_encoding_pats=True, resolve_entities=True)[0]
 
     def pn_article(self, a, raw, url, from_feed):
+        from lxml import etree
         from lxml import html as lh
 
         root = lh.document_fromstring(raw)
@@ -120,21 +121,21 @@ class PocketNews(BasicNewsRecipe):
         head = lh.Element('h1', {'class': 'pn-headline'})
         head.text = a['title']
         byline = lh.Element('p', {'class': 'pn-byline'})
-        outlet = lh.SubElement(byline, 'span', {'class': 'pn-outlet'})
+        outlet = etree.SubElement(byline, 'span', {'class': 'pn-outlet'})
         outlet.text = a['outlet']
         if a.get('show_ratings') and a.get('allsides'):
-            rating = lh.SubElement(byline, 'span',
+            rating = etree.SubElement(byline, 'span',
                                    {'class': 'pn-rating pn-bucket-%s' % a.get('bucket', 'center')})
             rating.text = ' · AllSides: %s' % a['allsides']
         head.tail, byline.tail = None, None
         body.insert(0, byline)
         body.insert(0, head)
 
-        source = lh.SubElement(body, 'div', {'class': 'pn-source'})
-        p = lh.SubElement(source, 'p', {'class': 'pn-source-outlet'})
+        source = etree.SubElement(body, 'div', {'class': 'pn-source'})
+        p = etree.SubElement(source, 'p', {'class': 'pn-source-outlet'})
         p.text = 'Source: %s' % a['outlet']
-        p = lh.SubElement(source, 'p', {'class': 'pn-source-link'})
-        link = lh.SubElement(p, 'a', {'href': url})
+        p = etree.SubElement(source, 'p', {'class': 'pn-source-link'})
+        link = etree.SubElement(p, 'a', {'href': url})
         link.text = url
 
         title = root.find('.//title')
@@ -143,6 +144,6 @@ class PocketNews(BasicNewsRecipe):
             if head_el is None:
                 head_el = lh.Element('head')
                 root.insert(0, head_el)
-            title = lh.SubElement(head_el, 'title')
+            title = etree.SubElement(head_el, 'title')
         title.text = a['title']
         return lh.tostring(root, encoding='unicode')

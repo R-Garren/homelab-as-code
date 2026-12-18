@@ -148,6 +148,7 @@ After reading No. 2 on the X4. The sleep-screen cover and the nested chapters st
 - **A Kotaku replacement** for Play: to be proposed and approved.
 - **Download file name:** it comes from calibre-server (`Pocket News — Thursday, 17 Dec - Pocket News_1.epub`), not `Pocket-News-YYYY-MM-DD.epub`, which is the name the build gives it.
 - **Portainer socket gap:** now seen on production as well as the VM, the strongest case yet for fixing it (mount `/var/run`, or restart Portainer after a Docker upgrade). It touches roles, so it gets its own change.
+- **`portainer_stacks` can't run in `--check`** (found 18 Dec, on `news-my-day`): the admin check uses `uri`, which is skipped in check mode, so the next task's `when` fails. This blocks a dry run against prod. Not fixed on that branch.
 - **Portainer 2.45.6:** a patch release on the 2.45 LTS line. Calendar upkeep, on its own day: test VM first, after reading the upstream changes.
 - ~~**Test VM cleanup**~~ **done 18 Dec.**
   - **Checkpoint:** restored `10-v2.1.0-main`. That state had no `news` container and Docker 29.10.1.

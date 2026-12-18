@@ -19,6 +19,7 @@ homelab_status_wireguard_interface: wg0
 homelab_status_wireguard_peers: "{{ wireguard_host_peers | default([]) }}"
 
 # The certificate NPM serves on this port for this name (checked on 127.0.0.1).
+# Empty: not checked, and My Day leaves the line out (the test VM's NPM has no HTTPS hosts).
 homelab_status_cert_host: npm.home.arpa
 homelab_status_cert_port: 443
 

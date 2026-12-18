@@ -741,6 +741,8 @@ def homelab_lines(paper, status, now=None):
 
     def area(label, key, fn):
         value = status.get(key)
+        if isinstance(value, dict) and value.get("checked") is False:
+            return              # turned off on this server (an empty homelab_status_cert_host)
         if value is None:
             lines.append((False, f"{label}: not in the status file", []))
         elif isinstance(value, dict) and "error" in value:
@@ -2076,6 +2078,9 @@ def cmd_build(args):
                         checks = [t for ok, t, _ in homelab_lines(paper, status) if not ok]
                         log(f"homelab status from {status['generated']}: "
                             + (f"CHECK {'; '.join(checks)}" if checks else "all OK"))
+                        off = [k for k, v in status.items() if isinstance(v, dict) and v.get("checked") is False]
+                        if off:
+                            log(f"homelab status: not checked on this server: {', '.join(off)}")
                 my_day = my_day_page(paper, weather, status)
 
             # An article that can't be downloaded is replaced, and Politics rebalanced,

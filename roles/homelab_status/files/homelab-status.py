@@ -173,8 +173,11 @@ def wireguard(cfg):
 
 
 def certificate(cfg):
-    """What NPM actually serves on 443 for the host name, not a copy on disk."""
-    host, port = cfg["cert_host"], int(cfg["cert_port"])
+    """What NPM actually serves on 443 for the host name, not a copy on disk.
+    An empty cert_host turns the check off (the test VM's NPM has no HTTPS hosts)."""
+    host, port = cfg.get("cert_host"), int(cfg["cert_port"])
+    if not host:
+        return {"checked": False}
     res = subprocess.run(["openssl", "s_client", "-connect", f"127.0.0.1:{port}", "-servername", host],
                          input="", capture_output=True, text=True, timeout=20)
     pem = re.search(r"-----BEGIN CERTIFICATE-----.+?-----END CERTIFICATE-----", res.stdout, re.S)

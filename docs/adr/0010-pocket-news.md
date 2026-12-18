@@ -1,6 +1,6 @@
 # ADR 0010: Pocket News, a daily EPUB newspaper built by Calibre and served over OPDS
 
-**Status:** Proposed (Week 12, not yet run on the test VM) · **Date:** 17 Dec 2026
+**Status:** Accepted · **Date:** 17 Dec 2026
 
 ## Context
 

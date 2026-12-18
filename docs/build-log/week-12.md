@@ -1,6 +1,6 @@
 # Week 12: Pocket News, a daily newspaper for the e-reader
 
-**Date:** 17 Dec 2026 · **Status:** in progress: tested on the test VM from the `week-12` branch; production and the X4 are next
+**Date:** 17 Dec 2026 · **Status:** in progress: tested on the test VM from the `week-12` branch; production rollout under way (17 Dec, evening); the X4 check and the first unattended firing haven't happened yet
 
 ## Goal
 
@@ -45,6 +45,10 @@ All in [ADR 0010](../adr/0010-pocket-news.md):
 
 `site.yml` with `-e portainer_stacks_git_ref=refs/heads/week-12` created the `news` stack, and Portainer built the image from the branch. A later push was picked up, rebuilt and redeployed by Portainer on its own in about 3 minutes, so `build:` in a Git stack works on Portainer CE 2.45.4. The manual build put `Pocket News — Thursday, 17 December 2026` in the library as issue 1, and from the desktop, through the VM's NPM, the OPDS catalog listed it under "By Newest" and downloaded it (`application/epub+zip`, 599 KB).
 
+### Production rollout (17 Dec, in progress)
+
+Decided on the evening of 17 Dec: merge and roll out to production tonight, then test the X4 against production instead of the test VM. The first unattended 04:30 firing is checked on production on 18 Dec, not on the VM. The order: merge (Portainer redeploys `dns` with the new host entry), `site.yml` against prod (creates the `news` stack), the NPM proxy host, then issue No. 1 built by hand. Results go here once they're in.
+
 ### Wiring
 
 - `news` added to `portainer_stacks_list` in both inventories.
@@ -64,9 +68,10 @@ All in [ADR 0010](../adr/0010-pocket-news.md):
 - [x] A manual build on the VM: `Pocket-News-2026-12-17.epub`, title `Pocket News — Thursday, 17 December 2026`, series `Pocket News` #1, contents Today's Reading | Lead Story | Politics | Financial | Technology | Science | Play | Glossary of Sources, 30 articles, Politics 3/3/3; `verify` passes
 - [x] `http://news.home.arpa/opds` (through the VM's NPM, `curl --resolve`) lists the issue from the desktop and downloads the EPUB, which passes `verify` again on the desktop
 - [x] After `docker restart news` the library is still there and the next run is 04:30 EST
-- [ ] The scheduler actually fires at 04:30 (first chance: 18 Dec on the VM)
+- [ ] The scheduler actually fires at 04:30 (first chance: 18 Dec, checked on production)
 - [x] A second `site.yml` run reports `changed=0` (`ok=57 changed=0`)
-- [ ] On the X4 (mine): OPDS server added, issue downloaded, cover shown while asleep
+- [ ] Production: `news` stack created, `news.home.arpa` resolves and is proxied, issue No. 1 built
+- [ ] On the X4 (mine), against production: OPDS server added, issue downloaded, cover shown while asleep
 
 ## What broke and how I fixed it
 

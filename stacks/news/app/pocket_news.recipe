@@ -26,6 +26,35 @@ def _norm(text):
     return re.sub(r'[^a-z0-9]+', ' ', (text or '').lower()).strip()
 
 
+END_MARK = '###'   # plain ASCII: the X4's built-in fonts have no ■ or ∎
+
+
+def _breakable(url):
+    """The link's visible text: a space after each run of / - . ? so CrossInk can wrap it.
+
+    CrossInk breaks lines only at ASCII spaces (U+200B and <wbr> don't break), so a plain
+    space it is. build.py rebuilds the href from this text with every space removed."""
+    return re.sub(r'([/\-.?]+)(?=\S)', r'\1 ', url)
+
+
+# Copies of build.py's deck_repeats and first_paragraph, which verify uses; keep them in step.
+def _deck_repeats(deck, paragraph):
+    d, p = _norm(deck), _norm(paragraph)
+    return not d or (bool(p) and (p.startswith(d) or d.startswith(p)))
+
+
+def _first_paragraph(paragraphs):
+    for p in paragraphs:
+        if (p.get('class') or '').startswith('pn-'):
+            continue
+        if any(str(a.tag).split('}')[-1] in ('figure', 'figcaption') for a in p.iterancestors()):
+            continue
+        text = ' '.join(p.text_content().split())
+        if len(_norm(text)) >= 20:
+            return text
+    return ''
+
+
 class PocketNews(BasicNewsRecipe):
     title = 'Pocket News'
     __author__ = 'homelab-as-code'
@@ -128,15 +157,26 @@ class PocketNews(BasicNewsRecipe):
                                    {'class': 'pn-rating pn-bucket-%s' % a.get('bucket', 'center')})
             rating.text = ' · AllSides: %s' % a['allsides']
         head.tail, byline.tail = None, None
+        # The feed's description as a deck, unless it only repeats the first paragraph.
+        deck_text = a.get('description', '')
+        show_deck = not _deck_repeats(deck_text, _first_paragraph(body.iter('p')))
         body.insert(0, byline)
+        if show_deck:
+            deck = lh.Element('p', {'class': 'pn-deck'})
+            deck.text = deck_text
+            body.insert(0, deck)
         body.insert(0, head)
+
+        # The end mark closes the article text, before the source line.
+        end = etree.SubElement(body, 'p', {'class': 'pn-end'})
+        end.text = END_MARK
 
         source = etree.SubElement(body, 'div', {'class': 'pn-source'})
         p = etree.SubElement(source, 'p', {'class': 'pn-source-outlet'})
         p.text = 'Source: %s' % a['outlet']
         p = etree.SubElement(source, 'p', {'class': 'pn-source-link'})
         link = etree.SubElement(p, 'a', {'href': url})
-        link.text = url
+        link.text = _breakable(url)
 
         title = root.find('.//title')
         if title is None:

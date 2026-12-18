@@ -6,7 +6,7 @@ Commands:
   plan [--date YYYY-MM-DD]  fetch the feeds and print what would be printed (no Calibre)
   build [--date YYYY-MM-DD] [--force] [--out DIR] [--no-library]
                             build today's issue and add it to the library
-  verify FILE.epub          check images, fonts and skipped content in an EPUB
+  verify FILE.epub          check images, fonts, skipped content and layout in an EPUB
 
 The pipeline: feeds -> selection (this file) -> plan.json -> Calibre recipe
 (pocket_news.recipe) -> ebook-convert -> post-processing (this file: images,
@@ -171,6 +171,13 @@ def clean_url(url):
              if not re.match(r"(utm_|at_|icid$|cmpid$|ref$|source$|ftag$|taid$)", k, re.I)]
     return urllib.parse.urlunsplit((parts.scheme, parts.netloc.lower(), parts.path,
                                     urllib.parse.urlencode(query), ""))
+
+
+# Source links: the recipe puts a space after each run of / - . ? in the link's visible text,
+# because CrossInk breaks lines only at spaces (not at U+200B or <wbr>). A URL can't hold a raw
+# space, so the href is the text with all whitespace removed.
+def link_from_text(text):
+    return re.sub(r"\s+", "", text)
 
 
 def title_key(title):
@@ -378,6 +385,19 @@ def make_plan(paper, date, issue, now=None, fetch=fetch_entries, exclude=frozens
     return plan
 
 
+def drop_missing(plan, missing):
+    """Take articles that couldn't be downloaded on the last pass out of the plan (in place)."""
+    if not missing:
+        return plan
+    if plan["lead"] and plan["lead"]["url"] in missing:
+        plan["lead"] = None
+    for s in plan["sections"]:
+        s["articles"] = [a for a in s["articles"] if a["url"] not in missing]
+    plan["sections"] = [s for s in plan["sections"] if s["articles"]]
+    plan["article_count"] = (1 if plan["lead"] else 0) + sum(len(s["articles"]) for s in plan["sections"])
+    return plan
+
+
 def issue_title(paper, date):
     return f"{paper['name']} — {date.strftime('%A')}, {date.day} {date.strftime('%B %Y')}"
 
@@ -399,21 +419,26 @@ def _e(text):
 
 
 def summary_page(paper, plan):
+    """Today's Reading: the edition line, then each section's headlines with their outlets.
+
+    The banner above it already carries the title, so there's no <h1>. Only the lead
+    story keeps its description; ratings stay in the bylines and the glossary. No links:
+    the reader's chapter menu does that job."""
     date = dt.date.fromisoformat(plan["date"])
-    out = [f'<div class="pn-summary"><h1>{_e(paper.get("summary_title", "Today"))}</h1>',
+    out = ['<div class="pn-summary">',
            f'<p class="pn-edition">{_e(date.strftime("%A"))}, {date.day} {_e(date.strftime("%B %Y"))}'
            f' · {_e(plan["edition"])} · {plan["article_count"]} articles</p>']
     groups = []
     if plan["lead"]:
-        groups.append((plan["lead_section"], [plan["lead"]], False))
-    groups += [(s["name"], s["articles"], s["show_ratings"]) for s in plan["sections"]]
-    for name, articles, ratings in groups:
+        groups.append((plan["lead_section"], [plan["lead"]], True))
+    groups += [(s["name"], s["articles"], False) for s in plan["sections"]]
+    for name, articles, with_desc in groups:
         out.append(f'<h2 class="pn-summary-section">{_e(name)}</h2><ul class="pn-summary-list">')
         for a in articles:
-            meta = _e(a["outlet"]) + (f" · AllSides: {_e(a['allsides'])}" if ratings and a.get("allsides") else "")
-            desc = f'<br/><span class="pn-summary-desc">{_e(a["description"])}</span>' if a.get("description") else ""
+            desc = (f'<br/><span class="pn-summary-desc">{_e(a["description"])}</span>'
+                    if with_desc and a.get("description") else "")
             out.append(f'<li><span class="pn-summary-head">{_e(a["title"])}</span>'
-                       f' <span class="pn-summary-meta">{meta}</span>{desc}</li>')
+                       f' <span class="pn-summary-meta">· {_e(a["outlet"])}</span>{desc}</li>')
         out.append("</ul>")
     if plan["failed_feeds"]:
         names = ", ".join(_e(f["feed"]) for f in plan["failed_feeds"])
@@ -757,7 +782,50 @@ def convert_image(data, min_side=MIN_IMAGE_SIDE):
     return save_jpeg(img), img.size
 
 
-def postprocess_epub(path, banners, single_sections, max_images):
+def cover_pages(book):
+    """The pages the guide names as cover or title page (Calibre's titlepage.xhtml)."""
+    return {book.full(r.get("href", "").split("#")[0])
+            for r in book.opf.findall(".//opf:guide/opf:reference", NS)
+            if r.get("type") in ("cover", "titlepage")}
+
+
+def summary_root(book):
+    """(path, root) of the summary: the page with the edition line."""
+    for _, p in book.spine_paths():
+        root = book.xml(p)
+        if root.xpath('//x:p[@class="pn-edition"]', namespaces=NS):
+            return p, root
+    return None, None
+
+
+def trim_summary(book, printed_titles):
+    """Drop summary entries (and emptied sections) whose article isn't in the book, and fix the count.
+
+    The page is edited rather than written again, because Calibre has already turned its list
+    styling into its own classes."""
+    p, root = summary_root(book)
+    if root is None:
+        return 0
+    keep = {title_key(t) for t in printed_titles}
+    dropped = 0
+    for li in root.xpath('//x:ul[@class="pn-summary-list"]/x:li', namespaces=NS):
+        head = "".join(li.xpath('.//x:span[@class="pn-summary-head"]//text()', namespaces=NS))
+        if title_key(head) not in keep:
+            li.getparent().remove(li)
+            dropped += 1
+    for ul in root.xpath('//x:ul[@class="pn-summary-list"]', namespaces=NS):
+        if len(ul) == 0:
+            h2 = ul.getprevious()
+            if h2 is not None and h2.get("class") == "pn-summary-section":
+                h2.getparent().remove(h2)
+            ul.getparent().remove(ul)
+    for ed in root.xpath('//x:p[@class="pn-edition"]', namespaces=NS):
+        ed.text = re.sub(r"\d+ articles", f"{len(keep)} articles", ed.text or "")
+    book.put_xml(p, root)
+    return dropped
+
+
+def postprocess_epub(path, banners, single_sections, max_images, printed_titles=None):
     """Images, fonts, page order and section banners. Returns a short report."""
     book = Epub(path)
     etree = book.etree
@@ -778,19 +846,25 @@ def postprocess_epub(path, banners, single_sections, max_images):
             book.files[p] = css.encode("utf-8")
 
     # 2. Calibre's navigation bars link every article to its menus; the paper has its own TOC.
+    #    Its section heading repeats the banner above it (POLITICS), so it goes too.
     pages = [p for _, p in book.spine_paths()]
     for p in pages:
         root = book.xml(p)
         bars = root.xpath('//*[contains(concat(" ", normalize-space(@class), " "), " calibre_navbar ")]')
+        bars += root.xpath('//*[contains(concat(" ", normalize-space(@class), " "), " calibre_feed_title ")]')
         for bar in bars:
             _drop(bar)
         # Calibre treats the link to the article's own page as a link to itself and rewrites
-        # it to a local path; the text still holds the real address, so put it back.
+        # it to a local path; the text still holds the real address (with break spaces), so put it back.
         links = root.xpath('//x:p[@class="pn-source-link"]/x:a', namespaces=NS)
         for a in links:
-            a.set("href", "".join(a.itertext()).strip())
+            a.set("href", link_from_text("".join(a.itertext())))
         if bars or links:
             book.put_xml(p, root)
+
+    # 2b. The summary lists only the articles that made it into the book (after the last pass).
+    if printed_titles is not None:
+        report["summary_entries_dropped"] = trim_summary(book, printed_titles)
 
     # 3. Article images: drop small ones, keep at most max_images per page.
     cover_paths = set()
@@ -926,13 +1000,17 @@ def postprocess_epub(path, banners, single_sections, max_images):
         for i, nav in enumerate(book.ncx.iter(f"{{{NS['ncx']}}}navPoint"), start=1):
             nav.set("playOrder", str(i))
 
-        # Calibre's master index and the parked menus go to the end, out of the reading flow.
+        # Calibre's master index, the parked menus and its title page go to the end, out of
+        # the reading flow. The title page draws the cover as SVG, which the X4 can't show;
+        # the cover itself stays in the OPF metadata and the guide for the sleep screen.
         toc_targets = {book.full(c.get("src").split("#")[0])
                        for c in book.ncx.iter(f"{{{NS['ncx']}}}content")}
+        title_pages = cover_pages(book)
         refs = book.spine_paths()
         first_toc = next((i for i, (_, p) in enumerate(refs) if p in toc_targets), 0)
-        park = [r for r, p in refs[:first_toc] if p not in cover_paths and "titlepage" not in p]
+        park = [r for r, p in refs[:first_toc] if p not in cover_paths and p not in title_pages]
         park += [r for r, p in refs if p in menus_to_park]
+        park += [r for r, p in refs if p in title_pages]
         for ref in park:
             book.spine.remove(ref)
             ref.set("linear", "no")
@@ -978,6 +1056,117 @@ def jpeg_info(data):
                     "components": data[i + 9]}
         i += 2 + length
     return None
+
+
+END_MARK = "###"   # plain ASCII: the X4's built-in fonts have no ■ or ∎ (see the runbook)
+
+
+# The recipe has its own copies of these two (Calibre runs it on its own); keep them in step.
+def deck_repeats(deck, paragraph):
+    """True if the deck says nothing the first paragraph doesn't (normalized, either one a prefix)."""
+    d, p = title_key(deck), title_key(paragraph)
+    return not d or (bool(p) and (p.startswith(d) or d.startswith(p)))
+
+
+def first_paragraph(paragraphs):
+    """The first paragraph of article text: not ours (pn-*), not a caption, at least 20 characters."""
+    for p in paragraphs:
+        if (p.get("class") or "").startswith("pn-"):
+            continue
+        if any(a.tag.split("}")[-1] in ("figure", "figcaption") for a in p.iterancestors()):
+            continue
+        text = " ".join("".join(p.itertext()).split())
+        if len(title_key(text)) >= 20:
+            return text
+    return ""
+
+
+def verify_layout(book):
+    """The summary, the title page, the decks and the end marks (formatting round 1)."""
+    problems, lines = [], []
+    linear = [(ref, p) for ref, p in book.spine_paths() if ref.get("linear", "yes") != "no"]
+
+    # The cover stays in the metadata and the guide; Calibre's title page leaves the reading order.
+    cover_meta = book.opf.find(".//opf:meta[@name='cover']", NS)
+    cover_item = book.item_by_id(cover_meta.get("content")) if cover_meta is not None else None
+    if cover_item is None or book.full(cover_item.get("href")) not in book.files:
+        problems.append("no cover image in the OPF metadata")
+    title_pages = cover_pages(book)
+    if not title_pages:
+        problems.append("no cover in the OPF guide")
+    for _, p in linear:
+        if p in title_pages:
+            problems.append(f"the title page is in the reading order: {p}")
+
+    # The summary is the first page read: no <h1>, no links, no ratings, one description at most.
+    first = book.xml(linear[0][1]) if linear else None
+    if first is None or not first.xpath('//x:p[@class="pn-edition"]', namespaces=NS):
+        problems.append("the first page in the reading order isn't the summary")
+    else:
+        if first.xpath("//x:h1", namespaces=NS):
+            problems.append("the summary has an <h1>")
+        if first.xpath("//x:a", namespaces=NS):
+            problems.append("the summary has links")
+        if "AllSides" in "".join(first.itertext()):
+            problems.append("the summary shows AllSides ratings")
+        descs = first.xpath('//x:span[@class="pn-summary-desc"]', namespaces=NS)
+        if len(descs) > 1:
+            problems.append(f"the summary has {len(descs)} descriptions (only the lead story keeps one)")
+        entries = first.xpath('//x:ul[@class="pn-summary-list"]/x:li', namespaces=NS)
+        lines.append(f"Summary:  {len(entries)} entries, {len(descs)} description(s)")
+        # It lists exactly the articles in the book, and its count says so.
+        listed = sorted(title_key("".join(li.xpath('.//x:span[@class="pn-summary-head"]//text()', namespaces=NS)))
+                        for li in entries)
+        printed = sorted(title_key("".join(h.itertext()))
+                         for _, p in book.spine_paths()
+                         for h in book.xml(p).xpath('//x:h1[@class="pn-headline"]', namespaces=NS))
+        if listed != printed:
+            problems.append(f"the summary lists {len(listed)} entries for {len(printed)} articles in the book"
+                            + (f"; not in the book: {sorted(set(listed) - set(printed))[:3]}"
+                               if set(listed) - set(printed) else ""))
+        edition = "".join(first.xpath('//x:p[@class="pn-edition"]//text()', namespaces=NS))
+        m = re.search(r"(\d+) articles", edition)
+        if not m or int(m.group(1)) != len(printed):
+            problems.append(f"the edition line's count doesn't match the {len(printed)} articles: {edition!r}")
+
+    # Section pages: the banner names the section, so Calibre's heading under it is gone.
+    for _, p in linear:
+        if book.xml(p).xpath('//*[contains(concat(" ", normalize-space(@class), " "), " calibre_feed_title ")]'):
+            problems.append(f"{p}: the section name is repeated under the banner")
+
+    # Source links: break spaces in the visible text only, never in the href.
+    for _, p in book.spine_paths():
+        for a in book.xml(p).xpath('//x:p[@class="pn-source-link"]/x:a', namespaces=NS):
+            href, text = a.get("href", ""), "".join(a.itertext())
+            if re.search(r"[\s\u00ad\u200b]", href) or href != link_from_text(text):
+                problems.append(f"{p}: source link href {href!r} doesn't match its text {text!r}")
+            elif not href.startswith(("http://", "https://")):
+                problems.append(f"{p}: source link isn't a web address: {href!r}")
+
+    # Each article: at most one deck, never a repeat of the first paragraph; one end mark before the source.
+    decks = 0
+    for _, p in book.spine_paths():
+        root = book.xml(p)
+        sources = root.xpath('//x:div[@class="pn-source"]', namespaces=NS)
+        if not sources:
+            continue
+        for d in root.xpath('//x:p[@class="pn-deck"]', namespaces=NS)[1:]:
+            problems.append(f"{p}: more than one deck")
+        for d in root.xpath('//x:p[@class="pn-deck"]', namespaces=NS)[:1]:
+            decks += 1
+            if deck_repeats("".join(d.itertext()), first_paragraph(root.xpath("//x:p", namespaces=NS))):
+                problems.append(f"{p}: the deck repeats the first paragraph")
+        marks = root.xpath('//x:p[@class="pn-end"]', namespaces=NS)
+        if len(marks) != 1:
+            problems.append(f"{p}: {len(marks)} end marks, not 1")
+        elif "".join(marks[0].itertext()).strip() != END_MARK:
+            problems.append(f"{p}: the end mark isn't {END_MARK}")
+        else:
+            order = list(root.iter())
+            if order.index(marks[0]) > order.index(sources[0]):
+                problems.append(f"{p}: the end mark comes after the source line")
+    lines.append(f"Decks:    {decks}")
+    return problems, lines
 
 
 def verify_epub(path, paper):
@@ -1032,6 +1221,8 @@ def verify_epub(path, paper):
                 buckets[ALLSIDES[m.group(1)]] += 1
     if len(set(buckets.values())) > 1:
         problems.append(f"Politics is unbalanced: {buckets}")
+    layout_problems, layout_lines = verify_layout(book)
+    problems += layout_problems
 
     title = book.opf.find(".//dc:title", NS)
     series = book.opf.find(".//opf:meta[@name='calibre:series']", NS)
@@ -1049,6 +1240,7 @@ def verify_epub(path, paper):
         f"Contents: {' | '.join(toc)}",
         f"Articles: {articles} with a source line; Politics by AllSides group: "
         f"{', '.join(f'{BUCKET_LABEL[b]} {n}' for b, n in buckets.items())}",
+        *layout_lines,
         f"Images:   {images}",
         *lines,
         f"Fonts:    {'none' if not any('font' in x for x in problems) else 'FOUND'}",
@@ -1098,6 +1290,38 @@ def today(paper):
     return dt.datetime.now(ZoneInfo(paper["schedule"]["timezone"])).date()
 
 
+def calibre_failures(stdout, max_lines=40):
+    """Calibre's lines about failed articles, each followed by its traceback.
+
+    The traceback tells a refused page (an HTTP error in pn_download) from a recipe error
+    (in pn_article). Downloads run in parallel, so the traceback is looked for in the next
+    few lines; it ends at a blank line that doesn't start a chained exception."""
+    lines, out = stdout.splitlines(), []
+    for i, line in enumerate(lines):
+        if not re.search(r"(?i)^(failed to download|aborted download|.*article download failed)", line):
+            continue
+        out.append(line)
+        if not line.startswith("Failed to download article:"):
+            continue
+        start = next((j for j in range(i + 1, min(i + 10, len(lines)))
+                      if lines[j].startswith("Traceback (most recent call last):")), None)
+        if start is None:
+            out.append("    (no traceback in Calibre's log)")
+            continue
+        end = start + 1
+        while end < len(lines):
+            if not lines[end].strip():
+                nxt = next((x for x in lines[end + 1:end + 3] if x.strip()), "")
+                if not nxt.startswith(("During handling", "The above exception", "Traceback")):
+                    break
+            end += 1
+        tb = lines[start:end]
+        if len(tb) > max_lines:
+            tb = tb[:3] + [f"... ({len(tb) - max_lines + 3} lines cut)"] + tb[-(max_lines - 4):]
+        out += ["    " + t for t in tb]
+    return out
+
+
 def run_calibre(paper, plan, date, issue, title, work):
     """plan -> EPUB with ebook-convert and the recipe. Returns the EPUB's path."""
     plan_path = os.path.join(work, "plan.json")
@@ -1115,11 +1339,11 @@ def run_calibre(paper, plan, date, issue, title, work):
            "--series", paper["name"], "--series-index", str(issue),
            "--pubdate", date.isoformat(), "--language", "en",
            "--cover", cover, "--epub-version", "2", "--no-default-epub-cover",
-           "--output-profile", "generic_eink"]
+           "--output-profile", "generic_eink",
+           "--verbose"]   # Calibre logs each failed article's traceback at debug level only
     log("running ebook-convert")
     res = subprocess.run(cmd, env=env, timeout=1200, capture_output=True, text=True)
-    sys.stdout.write("".join(line + "\n" for line in res.stdout.splitlines()
-                             if re.search(r"(?i)^(failed to download|.*article download failed)", line))[-4000:])
+    sys.stdout.write("".join(line + "\n" for line in calibre_failures(res.stdout))[-20000:])
     if res.returncode != 0 or not os.path.exists(out):
         log(f"ebook-convert failed ({res.returncode}): {res.stderr.strip()[-1500:]}")
         raise RuntimeError("ebook-convert failed")
@@ -1133,7 +1357,7 @@ def printed_links(path):
     for _, p in book.spine_paths():
         root = book.xml(p)
         for a in root.xpath('//x:p[contains(@class, "pn-source-link")]/x:a', namespaces=NS):
-            links.add("".join(a.itertext()).strip())
+            links.add(link_from_text("".join(a.itertext())))
     return links
 
 
@@ -1247,7 +1471,11 @@ def cmd_build(args):
 
             banners = {s["name"]: make_banner(paper, s["name"]) for s in recipe_plan(paper, plan)["sections"]}
             singles = {s["name"] for s in recipe_plan(paper, plan)["sections"] if s["single"]}
-            pp = postprocess_epub(out, banners, singles, int(paper.get("max_images_per_article", 2)))
+            drop_missing(plan, missing)   # the final article list: what is in the book
+            printed = [a["title"] for a in ([plan["lead"]] if plan["lead"] else [])
+                       + [a for s in plan["sections"] for a in s["articles"]]]
+            pp = postprocess_epub(out, banners, singles, int(paper.get("max_images_per_article", 2)),
+                                  printed_titles=printed)
             log(f"post-processing: {pp}")
             problems, report = verify_epub(out, paper)
             for line in report:

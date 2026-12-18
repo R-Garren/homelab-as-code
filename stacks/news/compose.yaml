@@ -2,7 +2,8 @@
 # News stack: Pocket News, a daily EPUB newspaper served over OPDS (ADR 0010)
 # Deployed by Portainer as a Git-repository stack. Portainer builds the image
 # from this folder (Dockerfile, app/, paper.yaml, style.css, fonts/), so the
-# container never needs a bind mount from /opt/homelab.
+# paper's code and settings need no bind mount. Its one bind mount is the
+# read-only status folder for My Day (ADR 0011).
 # Nginx Proxy Manager reaches it as news:8080 on the proxy network: nothing is published.
 
 services:
@@ -16,6 +17,9 @@ services:
       TZ: "America/New_York"
     volumes:
       - library:/library                  # Calibre library: the last 7 issues. Not backed up (rebuilt daily)
+      # status.json for My Day, written at 04:20 by the homelab_status role (ADR 0011).
+      # Read-only: the paper only reads it. Docker creates the folder if the role hasn't run yet.
+      - /opt/homelab/status:/status:ro
     networks:
       - proxy
     read_only: true

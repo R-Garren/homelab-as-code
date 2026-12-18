@@ -39,6 +39,13 @@ my_day:
     lon: -84.51
     timeout_seconds: 5      # each request (there are three)
     total_seconds: 10       # past this: "Weather unavailable this morning", and the paper goes on
+  homelab:                  # written at 04:20 by the homelab_status role (ADR 0011)
+    status_file: /status/status.json   # the news stack mounts /opt/homelab/status here, read-only
+    max_age_hours: 2        # older, missing or unreadable: "Homelab status unavailable"
+    # A line says CHECK, with details under it, when:
+    disk_check_pct: 85      # a disk is at least this full
+    cert_check_days: 30     # the certificate has fewer days left than this
+    backup_max_age_hours: 26  # the last backup is older than this (or failed)
 
 # Notes printed at the top of the glossary.
 rating_notes:

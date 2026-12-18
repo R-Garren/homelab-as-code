@@ -108,7 +108,20 @@ Decided on the evening of 17 Dec: merge and roll out to production tonight, then
 - **Download file name:** it comes from calibre-server (`Pocket News — Thursday, 17 Dec - Pocket News_1.epub`), not `Pocket-News-YYYY-MM-DD.epub`, which is the name the build gives it.
 - **Portainer socket gap:** now seen on production as well as the VM, the strongest case yet for fixing it (mount `/var/run`, or restart Portainer after a Docker upgrade). It touches roles, so it gets its own change.
 - **Portainer 2.45.6:** a patch release on the 2.45 LTS line. Calendar upkeep, on its own day: test VM first, after reading the upstream changes.
-- **Test VM cleanup:** restore checkpoint `10-v2.1.0-main`, run `site.yml` from `main`, and only then delete the `week-12` branch (the VM's `news` stack still tracks it).
+- ~~**Test VM cleanup**~~ **done 18 Dec.**
+  - **Checkpoint:** restored `10-v2.1.0-main`. That state had no `news` container and Docker 29.10.1.
+  - **`site.yml` from `main`, with no `-e`:**
+    - The first run upgraded Docker to 29.10.2, and "Create each missing stack" failed with HTTP 500, the socket gap again.
+    - After `docker restart portainer`, the second run created `news` (`ok=58 changed=1 failed=0`), and the container came up healthy.
+  - **Checked afterwards:** the VM's Pi-hole answers `news.home.arpa`, and `systemctl --failed` lists 0 units.
+  - **Deleted:** the `week-12` branch, remote and local (it was at `49eb763`; its tree was identical to `main`).
+  - **Unverified:**
+    - Each stack's Git ref before the restore: the VM was unreachable.
+    - The refs now: expected `refs/heads/main`. `news` was created with no `-e`, and the other stacks came from a checkpoint already on `main`.
+    - A further `site.yml` run reporting `changed=0`: not run.
+    - Why the first run changed `wg0.conf`.
+    - Checkpoint `11-week-12-main`.
+  - **Not re-added:** the VM's NPM host for `news.home.arpa`, which the checkpoint predates. The VM doesn't serve the X4.
 - **Backups:** `news_library` stays out of `backup_volumes` for now (decided 17 Dec, as ADR 0010 says); revisit another day.
 
 ## Notes for later

@@ -307,8 +307,10 @@ def select_balanced(section, by_feed, seen):
     return ordered, {b: len(picks[b]) for b in BUCKETS}
 
 
-def make_plan(paper, date, issue, now=None, fetch=fetch_entries):
-    """Fetch every feed and choose the day's articles. Never raises for one bad feed."""
+def make_plan(paper, date, issue, now=None, fetch=fetch_entries, exclude=frozenset()):
+    """Fetch every feed and choose the day's articles. Never raises for one bad feed.
+
+    `exclude` holds article URLs that couldn't be downloaded in an earlier pass."""
     now = now or dt.datetime.now(dt.timezone.utc)
     seen, failed, skipped_total = set(), [], []
     entries = {}
@@ -326,6 +328,7 @@ def make_plan(paper, date, issue, now=None, fetch=fetch_entries):
         if found is None:
             return []
         items, skipped = to_items(found, feed, section, paper, now)
+        items = [i for i in items if i["url"] not in exclude]
         skipped_total.extend({"section": section, "title": i["title"], "url": i["url"], "reason": r}
                              for i, r in skipped)
         return items
@@ -1095,6 +1098,45 @@ def today(paper):
     return dt.datetime.now(ZoneInfo(paper["schedule"]["timezone"])).date()
 
 
+def run_calibre(paper, plan, date, issue, title, work):
+    """plan -> EPUB with ebook-convert and the recipe. Returns the EPUB's path."""
+    plan_path = os.path.join(work, "plan.json")
+    with open(plan_path, "w", encoding="utf-8") as f:
+        json.dump(recipe_plan(paper, plan), f)
+    cover = os.path.join(work, "cover.jpg")
+    with open(cover, "wb") as f:
+        f.write(make_cover(paper, plan))
+    out = os.path.join(work, file_name(paper, date))
+    if os.path.exists(out):
+        os.remove(out)
+    env = dict(os.environ, POCKET_NEWS_PLAN=plan_path, POCKET_NEWS_STYLE=STYLE)
+    cmd = ["ebook-convert", RECIPE, out,
+           "--title", title, "--authors", paper["name"], "--publisher", paper["name"],
+           "--series", paper["name"], "--series-index", str(issue),
+           "--pubdate", date.isoformat(), "--language", "en",
+           "--cover", cover, "--epub-version", "2", "--no-default-epub-cover",
+           "--output-profile", "generic_eink"]
+    log("running ebook-convert")
+    res = subprocess.run(cmd, env=env, timeout=1200, capture_output=True, text=True)
+    sys.stdout.write("".join(line + "\n" for line in res.stdout.splitlines()
+                             if re.search(r"(?i)^(failed to download|.*article download failed)", line))[-4000:])
+    if res.returncode != 0 or not os.path.exists(out):
+        log(f"ebook-convert failed ({res.returncode}): {res.stderr.strip()[-1500:]}")
+        raise RuntimeError("ebook-convert failed")
+    return out
+
+
+def printed_links(path):
+    """The article addresses that made it into the book (from each source line's text)."""
+    book = Epub(path)
+    links = set()
+    for _, p in book.spine_paths():
+        root = book.xml(p)
+        for a in root.xpath('//x:p[contains(@class, "pn-source-link")]/x:a', namespaces=NS):
+            links.add("".join(a.itertext()).strip())
+    return links
+
+
 def cmd_check(args):
     paper = load_paper(args.paper)
     errors = check_paper(paper)
@@ -1169,38 +1211,39 @@ def cmd_build(args):
 
         log(f"building {title}, issue {issue}")
         state["last_attempt"] = dt.datetime.now(dt.timezone.utc).isoformat()
-        plan = make_plan(paper, date, issue)
-        if plan["article_count"] == 0:
-            log("no articles at all; nothing to publish")
-            state["last_result"] = "failed: no articles"
-            if args.library:
-                write_state(state)
-            return 1
-
         work = tempfile.mkdtemp(prefix="build-", dir="/tmp/pocket-news")
         try:
-            plan_path = os.path.join(work, "plan.json")
-            with open(plan_path, "w", encoding="utf-8") as f:
-                json.dump(recipe_plan(paper, plan), f)
-            cover = os.path.join(work, "cover.jpg")
-            with open(cover, "wb") as f:
-                f.write(make_cover(paper, plan))
-            out = os.path.join(work, file_name(paper, date))
+            # Feeds are fetched once; each pass reuses them.
+            cache = {}
 
-            env = dict(os.environ, POCKET_NEWS_PLAN=plan_path, POCKET_NEWS_STYLE=STYLE)
-            cmd = ["ebook-convert", RECIPE, out,
-                   "--title", title, "--authors", paper["name"], "--publisher", paper["name"],
-                   "--series", paper["name"], "--series-index", str(issue),
-                   "--pubdate", date.isoformat(), "--language", "en",
-                   "--cover", cover, "--epub-version", "2", "--no-default-epub-cover",
-                   "--output-profile", "generic_eink"]
-            log("running ebook-convert")
-            res = subprocess.run(cmd, env=env, timeout=1500, capture_output=True, text=True)
-            sys.stdout.write("".join(l + "\n" for l in res.stdout.splitlines()
-                                     if re.search(r"(?i)(fail|error|warn|could not|skipp)", l))[-6000:])
-            if res.returncode != 0 or not os.path.exists(out):
-                log(f"ebook-convert failed ({res.returncode}): {res.stderr.strip()[-1500:]}")
-                raise RuntimeError("ebook-convert failed")
+            def cached_fetch(url):
+                if url not in cache:
+                    try:
+                        cache[url] = (True, fetch_entries(url))
+                    except Exception as e:  # noqa: BLE001 - remembered and raised again below
+                        cache[url] = (False, e)
+                ok, value = cache[url]
+                if not ok:
+                    raise value
+                return value
+
+            # An article that can't be downloaded is replaced, and Politics rebalanced,
+            # by choosing again without it and running Calibre again (up to 3 passes).
+            exclude = set()
+            for attempt in range(1, 4):
+                plan = make_plan(paper, date, issue, fetch=cached_fetch, exclude=frozenset(exclude))
+                if plan["article_count"] == 0:
+                    raise RuntimeError("no articles at all; nothing to publish")
+                out = run_calibre(paper, plan, date, issue, title, work)
+                wanted = {a["url"] for a in ([plan["lead"]] if plan["lead"] else [])
+                          + [a for s in plan["sections"] for a in s["articles"]]}
+                missing = wanted - printed_links(out)
+                if not missing:
+                    break
+                log(f"pass {attempt}: {len(missing)} article(s) could not be downloaded"
+                    + ("; choosing replacements" if attempt < 3 else "; publishing without them"))
+                exclude |= missing
+                plan["failed_articles"] = sorted(missing)
 
             banners = {s["name"]: make_banner(paper, s["name"]) for s in recipe_plan(paper, plan)["sections"]}
             singles = {s["name"] for s in recipe_plan(paper, plan)["sections"] if s["single"]}

@@ -125,6 +125,8 @@ A short page right after Today's Reading, with a "MY DAY" banner: the local weat
 - **Hardening:** `ProtectSystem=full`, `PrivateTmp=yes`, `NoNewPrivileges=yes`. No check broke under them, so all three stay.
 - **Missing, old (over 2 h) or broken file:** "Homelab status unavailable" and a log warning; the paper goes on.
 
+**Prod rollout: 18 Dec, the same day as the formatting merge.** My decision: a conscious exception to "one server change per day", so My Day is in the 19 Dec paper. The order is in the [runbook](../runbooks/pocket-news.md#rolling-it-out-to-production); Docker's version is recorded before and after `site.yml`, because an upgrade brings back the Portainer socket gap.
+
 **Symbols:** checked with a small stdlib `cmap` reader against CrossInk's Bitter and Lexend Deca TTFs and its font ranges. `° · – — ’ … %` pass; `→ ↑ ↓` are missing from Lexend Deca; ■ and ∎ fail again. The page uses only `°` and `·`, and the words OK and CHECK.
 
 **Testing:**
@@ -177,16 +179,16 @@ A short page right after Today's Reading, with a "MY DAY" banner: the local weat
 
 ## Open items
 
+- **Removed peers stay live: the revoke path needs a fix before any peer is revoked on prod.** Found 18 Dec on the test VM by My Day's status check (branch `news-my-day`); not fixed on that branch.
+  - **Evidence:** the test inventory has `wireguard_host_peers: []`. Read with `sudo` by me on the VM: `/opt/homelab/wireguard/wg0.conf` has no `PublicKey` line, but `docker exec wireguard wg show wg0 peers` lists one peer (`1Xvgxc…S9BKgXc=`). `status.json` reports `unknown_peers: 1`. The `wireguard` container has run since 5 Dec.
+  - **Likely cause (unverified):** the revoke depends on a handler (`Reload WireGuard peers`: `wg syncconf`), and `wireguard_host` doesn't flush it. Ansible drops a host's pending handlers when a later task fails, and nothing sets `force_handlers`. This morning's first `site.yml` run after the checkpoint restore changed `wg0.conf` (the "why" above), then failed at "Create each missing stack" (the socket gap). So the handler never ran, and the second run found the file already correct and notified nothing. That the checkpoint's `wg0.conf` still listed the old test peer is an inference.
+  - **Prod isn't affected today:** prod has never removed a peer (as I reported it), so no revoke has run there to be lost. Its live peers against its `wg0.conf` are unverified. The risk is the next revoke: any run that removes a peer and then fails later in the play (a Docker upgrade followed by the socket gap is a known way) leaves the peer live with no sign in Ansible's output. Until it's fixed, revoke nothing on prod, or check `docker exec wireguard wg show wg0 peers` against the file afterwards.
 - **Formatting changes:** round 1 done on `news-formatting` (above).
 - **The cover keeps a lead headline that failed:** the cover is drawn before downloading, so if the lead story fails on the last pass, the cover still shows its headline. Not fixed yet.
 - **The Hill:** one article page failed on pass 1 of the first production build, and the replacement worked. Watch it alongside Kotaku (whose pages refuse Calibre; it didn't fail that night). On 18 Dec Kotaku failed from the test VM with `main`'s image as well (cause unverified, possibly rate limiting after repeated test runs), and worked on prod at 04:30.
 - **A Kotaku replacement** for Play: to be proposed and approved.
 - **Download file name:** it comes from calibre-server (`Pocket News — Thursday, 17 Dec - Pocket News_1.epub`), not `Pocket-News-YYYY-MM-DD.epub`, which is the name the build gives it.
 - **Portainer socket gap:** now seen on production as well as the VM, the strongest case yet for fixing it (mount `/var/run`, or restart Portainer after a Docker upgrade). It touches roles, so it gets its own change.
-- **Security bug: a removed WireGuard peer stayed live on the test VM** (found 18 Dec by My Day's status check, on `news-my-day`). Not fixed on that branch.
-  - **Evidence:** the test inventory has `wireguard_host_peers: []`. Read with `sudo` by me on the VM: `/opt/homelab/wireguard/wg0.conf` has no `PublicKey` line, but `docker exec wireguard wg show wg0 peers` lists one peer (`1Xvgxc…S9BKgXc=`). `status.json` reports `unknown_peers: 1`. The `wireguard` container has run since 5 Dec.
-  - **Likely cause (unverified):** the revoke depends on a handler (`Reload WireGuard peers`: `wg syncconf`), and `wireguard_host` doesn't flush it. Ansible drops a host's pending handlers when a later task fails, and nothing sets `force_handlers`. This morning's first `site.yml` run after the checkpoint restore changed `wg0.conf` (the "why" above), then failed at "Create each missing stack" (the socket gap). So the handler never ran, and the second run found the file already correct and notified nothing. That the checkpoint's `wg0.conf` still listed the old test peer is an inference.
-  - **Prod could have the same problem:** any run that revokes a peer and then fails later in the play (a Docker upgrade followed by the socket gap is a known way) leaves the peer live with no sign in Ansible's output. Prod's 17 Dec first run was `changed=1` (the apt upgrade), so `wg0.conf` probably didn't change then. Prod's live peers against its file are unverified: run the same `awk` and `wg show` pair there to check.
 - **`portainer_stacks` can't run in `--check`** (found 18 Dec, on `news-my-day`): the admin check uses `uri`, which is skipped in check mode, so the next task's `when` fails. This blocks a dry run against prod. Not fixed on that branch.
 - **Portainer 2.45.6:** a patch release on the 2.45 LTS line. Calendar upkeep, on its own day: test VM first, after reading the upstream changes.
 - ~~**Test VM cleanup**~~ **done 18 Dec.**

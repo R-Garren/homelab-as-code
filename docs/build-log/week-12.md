@@ -159,7 +159,7 @@ After reading No. 2 on the X4. The sleep-screen cover and the nested chapters st
   - **Deleted:** the `week-12` branch, remote and local (it was at `49eb763`; its tree was identical to `main`).
   - **Unverified:**
     - Each stack's Git ref before the restore: the VM was unreachable.
-    - The refs now: expected `refs/heads/main`. `news` was created with no `-e`, and the other stacks came from a checkpoint already on `main`.
+    - ~~The refs now: expected `refs/heads/main`.~~ **Checked 18 Dec:** all four stacks (dns, proxy, vpn, news) track `refs/heads/main`. Read-only, in one ssh call: `docker cp portainer:/data/portainer.db -` piped through `tar -xO` and `grep -ao 'refs/heads/[A-Za-z0-9._-]*'` found only `refs/heads/main`, and the stack records name dns, proxy, vpn and news. (`sudo` on the VM asks for a password, so the clones under `/data/compose` weren't read.)
     - A further `site.yml` run reporting `changed=0`: not run.
     - Why the first run changed `wg0.conf`.
   - **Not re-added:** the VM's NPM host for `news.home.arpa`, which the checkpoint predates. The VM doesn't serve the X4.

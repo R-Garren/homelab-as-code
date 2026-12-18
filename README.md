@@ -38,8 +38,9 @@
 | [Nginx Proxy Manager](https://nginxproxymanager.com/) | 2.17.1 | HTTPS for every admin page, with certificates from a private CA |
 | [Portainer CE](https://www.portainer.io/) | 2.45.4 LTS | Deploys the app stacks from this repo and redeploys them when `main` changes |
 | [WireGuard](https://www.wireguard.com/) | `procustodibus/wireguard` v1.0.20260223 | Remote access: my phone reaches the LAN and uses Pi-hole from any network |
+| [Calibre](https://calibre-ebook.com/) (Pocket News) | 9.20.0, image built from [`stacks/news/`](stacks/news/) | A daily newspaper: builds one EPUB from RSS feeds at 04:30 and serves it over OPDS to my e-reader and phone *(Week 12, in testing)* |
 
-Images are pinned by version, and Unbound, Nginx Proxy Manager and WireGuard also by digest.
+Images are pinned by version, and Unbound, Nginx Proxy Manager and WireGuard also by digest. The news image is built from a Debian base pinned by digest, with Calibre checked against its published SHA-512.
 
 ## Highlights
 
@@ -49,7 +50,7 @@ Images are pinned by version, and Unbound, Nginx Proxy Manager and WireGuard als
 - **Remote access through one port.** A WireGuard tunnel for my phone, with split tunneling and Pi-hole as its DNS. Each phone makes its own key pair, so its private key never leaves it, and Git holds only public keys ([ADR 0009](docs/adr/0009-wireguard-remote-access.md)).
 - **Recoverable, and proven.** Nightly backups of every volume that holds state, a tested restore runbook, and a timed disaster-recovery drill ([disaster recovery](docs/runbooks/disaster-recovery.md)).
 - **Tested before production.** Every change runs on a Hyper-V VM, from zero, before it touches the real server ([ADR 0007](docs/adr/0007-test-vm-on-hyper-v.md)).
-- **Written down.** A build log for every week, nine architecture decision records, runbooks for the cutover, restore, disaster recovery and WireGuard, and a security baseline that says how to verify each control.
+- **Written down.** A build log for every week, ten architecture decision records, runbooks for the cutover, restore, disaster recovery, WireGuard and Pocket News, and a security baseline that says how to verify each control.
 
 ## Architecture
 
@@ -67,7 +68,10 @@ flowchart LR
         npm["Nginx Proxy Manager<br/>HTTPS"]
         portainer["Portainer CE"]
         wireguard["WireGuard<br/>VPN"]
+        news["Pocket News<br/>Calibre, OPDS"]
     end
+    reader["E-reader, phone"]
+    feeds(["RSS feeds"])
     github[("GitHub<br/>this repo")]
     internet(["Root and TLD<br/>name servers"])
 
@@ -80,9 +84,12 @@ flowchart LR
     portainer -- "pulls main every 5 min" --> github
     phone -- "WireGuard, UDP 51820" --> wireguard
     wireguard -- "DNS" --> pihole
+    reader -- "http://news.home.arpa/opds" --> npm
+    npm --> news
+    news -- "04:30 daily" --> feeds
 ```
 
-Ansible configures everything on the host: packages, SSH, the firewall, Docker and Portainer itself. Portainer deploys three stacks from [`stacks/`](stacks/): `dns` (Pi-hole + Unbound), `proxy` (Nginx Proxy Manager) and `vpn` (WireGuard). The admin pages are reached only through Nginx Proxy Manager, at `https://<name>.home.arpa`.
+Ansible configures everything on the host: packages, SSH, the firewall, Docker and Portainer itself. Portainer deploys four stacks from [`stacks/`](stacks/): `dns` (Pi-hole + Unbound), `proxy` (Nginx Proxy Manager), `vpn` (WireGuard) and `news` (Pocket News, built from its own Dockerfile). The admin pages are reached only through Nginx Proxy Manager, at `https://<name>.home.arpa`; the news catalog is the one site on plain HTTP, `http://news.home.arpa`, because the e-reader can't use the private CA.
 
 <table>
 <tr>
@@ -140,8 +147,8 @@ Every control, how to check it on a running server, and the risks accepted along
 | --- | --- |
 | [Getting started](docs/getting-started.md) | Install, secrets, HTTPS, remote access, backups and CI in detail |
 | [Security baseline](docs/security-baseline.md) | Controls, how to verify them, accepted risks and known gaps |
-| [Runbooks](docs/runbooks/) | [Cutover](docs/runbooks/cutover.md) · [Restore](docs/runbooks/restore.md) · [Disaster recovery](docs/runbooks/disaster-recovery.md) · [WireGuard](docs/runbooks/wireguard.md) |
-| [Architecture decisions](docs/adr/) | Nine ADRs, from keeping `sudo-rs` to WireGuard remote access |
+| [Runbooks](docs/runbooks/) | [Cutover](docs/runbooks/cutover.md) · [Restore](docs/runbooks/restore.md) · [Disaster recovery](docs/runbooks/disaster-recovery.md) · [WireGuard](docs/runbooks/wireguard.md) · [Pocket News](docs/runbooks/pocket-news.md) |
+| [Architecture decisions](docs/adr/) | Ten ADRs, from keeping `sudo-rs` to the Pocket News daily paper |
 | [Build logs](docs/build-log/) | What I did each week, what broke and how I fixed it |
 | [Network](docs/network/) | [IP plan](docs/network/ip-plan.md) · [Topology](docs/network/current-topology.md) · [Migration runbook](docs/network/migration-runbook.md) |
 
@@ -149,6 +156,7 @@ Every control, how to check it on a running server, and the risks accepted along
 
 - [x] **v2.0.0**: Pi-hole, Unbound, Nginx Proxy Manager and Portainer, built by Ansible, in production on 28 Nov 2026 ([release notes](https://github.com/R-Garren/homelab-as-code/releases/tag/v2.0.0))
 - [x] **v2.1.0**: WireGuard remote access, in production on 5 Dec 2026 ([release notes](https://github.com/R-Garren/homelab-as-code/releases/tag/v2.1.0))
+- [ ] **Week 12:** Pocket News, a daily EPUB newspaper from balanced, fact-reporting RSS feeds, served over OPDS to an e-reader and the phone ([build log](docs/build-log/week-12.md), [ADR 0010](docs/adr/0010-pocket-news.md))
 - [ ] **Later:** network segmentation with VLANs as a separate project ([segmentation plan](docs/network/segmentation-plan.md))
 
 <details>
@@ -166,6 +174,7 @@ Every control, how to check it on a running server, and the risks accepted along
 - [x] Week 9: Nightly backups, `ansible-lint` in CI and a disaster-recovery drill: RTO 5 m 13 s ([build log](docs/build-log/week-09.md), [ADR 0008](docs/adr/0008-backups.md))
 - [x] Week 10: Production cutover and v2.0.0 ([build log](docs/build-log/week-10.md), [cutover runbook](docs/runbooks/cutover.md))
 - [x] Week 11: WireGuard remote access and v2.1.0 ([build log](docs/build-log/week-11.md), [ADR 0009](docs/adr/0009-wireguard-remote-access.md))
+- [ ] Week 12: Pocket News ([build log](docs/build-log/week-12.md), [ADR 0010](docs/adr/0010-pocket-news.md))
 
 </details>
 
@@ -175,7 +184,7 @@ Every control, how to check it on a running server, and the risks accepted along
 homelab-as-code/
 ├── playbooks/      site.yml (builds the server), pki.yml (private CA), backup-pull.yml
 ├── roles/          base · docker · dns_host · wireguard_host · portainer · portainer_stacks · backup
-├── stacks/         Compose files Portainer deploys: dns, proxy, vpn
+├── stacks/         Compose files Portainer deploys: dns, proxy, vpn, news
 ├── inventories/    test (Hyper-V VM) and prod (ThinkPad), each with its own Vault
 ├── docs/           ADRs, runbooks, build logs, network docs, security baseline
 ├── scripts/hooks/  pre-commit check for unencrypted vault files

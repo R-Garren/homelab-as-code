@@ -1,0 +1,1264 @@
+#!/usr/bin/env python3
+"""Pocket News: one EPUB a day from the feeds in paper.yaml (ADR 0010).
+
+Commands:
+  check                     validate paper.yaml, fetch nothing
+  plan [--date YYYY-MM-DD]  fetch the feeds and print what would be printed (no Calibre)
+  build [--date YYYY-MM-DD] [--force] [--out DIR] [--no-library]
+                            build today's issue and add it to the library
+  verify FILE.epub          check images, fonts and skipped content in an EPUB
+
+The pipeline: feeds -> selection (this file) -> plan.json -> Calibre recipe
+(pocket_news.recipe) -> ebook-convert -> post-processing (this file: images,
+banners, page order) -> verify -> calibredb add -> delete old issues.
+"""
+
+import argparse
+import datetime as dt
+import fcntl
+import html
+import io
+import json
+import os
+import posixpath
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import urllib.parse
+import urllib.request
+import zipfile
+from zoneinfo import ZoneInfo
+
+import yaml
+
+APP_DIR = os.path.dirname(os.path.abspath(__file__))
+
+
+def _find(name):
+    """Files sit next to this script in the image, and one folder up in the repo."""
+    for d in (APP_DIR, os.path.dirname(APP_DIR)):
+        p = os.path.join(d, name)
+        if os.path.exists(p):
+            return p
+    return os.path.join(APP_DIR, name)
+
+
+PAPER = os.environ.get("POCKET_NEWS_PAPER", _find("paper.yaml"))
+STYLE = os.environ.get("POCKET_NEWS_STYLE", _find("style.css"))
+FONTS = os.environ.get("POCKET_NEWS_FONTS", _find("fonts"))
+RECIPE = os.path.join(APP_DIR, "pocket_news.recipe")
+LIBRARY_DIR = os.environ.get("POCKET_NEWS_LIBRARY", "/library")
+LIBRARY_URL = os.environ.get("POCKET_NEWS_LIBRARY_URL", "http://127.0.0.1:8080/#library")
+STATE_DIR = os.path.join(LIBRARY_DIR, ".pocket-news")
+USER_AGENT = "PocketNews/1.0 (personal RSS reader; +https://github.com/R-Garren/homelab-as-code)"
+
+ALLSIDES = {
+    "Left": "left", "Lean Left": "left",
+    "Center": "center",
+    "Lean Right": "right", "Right": "right",
+}
+BUCKETS = ("left", "center", "right")
+BUCKET_LABEL = {"left": "Left / Lean Left", "center": "Center", "right": "Lean Right / Right"}
+
+COVER_SIZE = (480, 800)
+MIN_IMAGE_SIDE = 100   # smaller images are tracking pixels and icons
+JPEG_QUALITY = 80
+
+
+def log(msg):
+    print(f"[pocket-news] {msg}", flush=True)
+
+
+# --------------------------------------------------------------------------
+# paper.yaml
+# --------------------------------------------------------------------------
+
+def load_paper(path=PAPER):
+    with open(path, encoding="utf-8") as f:
+        return yaml.safe_load(f)
+
+
+def all_feeds(paper):
+    """(section name, feed) for the lead feeds and every section's feeds."""
+    for feed in paper.get("lead", {}).get("feeds", []):
+        yield paper["lead"].get("name", "Lead Story"), feed
+    for section in paper.get("sections", []):
+        for feed in section.get("feeds", []):
+            yield section["name"], feed
+
+
+def check_paper(paper):
+    """Return a list of problems; empty means paper.yaml is usable."""
+    errors = []
+
+    def need(cond, msg):
+        if not cond:
+            errors.append(msg)
+
+    need(isinstance(paper, dict), "paper.yaml must be a mapping")
+    if errors:
+        return errors
+    need(paper.get("name"), "name is missing")
+    need("{issue}" in str(paper.get("edition_line", "")), "edition_line must contain {issue}")
+    sched = paper.get("schedule", {})
+    try:
+        ZoneInfo(sched.get("timezone", ""))
+    except Exception:  # noqa: BLE001 - any failure means an unusable zone
+        errors.append(f"schedule.timezone is not a valid zone: {sched.get('timezone')!r}")
+    for key in ("time", "retry"):
+        need(re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", str(sched.get(key, ""))),
+             f"schedule.{key} must be HH:MM")
+    need(int(paper.get("keep_issues", 0)) >= 1, "keep_issues must be at least 1")
+    for kind in ("url_patterns", "title_patterns"):
+        for pat in paper.get("skip", {}).get(kind, []):
+            try:
+                re.compile(pat)
+            except re.error as e:
+                errors.append(f"skip.{kind}: bad pattern {pat!r}: {e}")
+    need(paper.get("lead", {}).get("feeds"), "lead.feeds is empty")
+    names = [s.get("name") for s in paper.get("sections", [])]
+    need(names, "sections is empty")
+    need(len(names) == len(set(names)), "section names must be unique")
+    for s in paper.get("sections", []):
+        need(isinstance(s.get("max_articles"), int) and s["max_articles"] > 0,
+             f"section {s.get('name')}: max_articles must be a positive number")
+        need(s.get("feeds"), f"section {s.get('name')}: feeds is empty")
+        if s.get("balance_by_allsides"):
+            need(s.get("max_articles", 0) % 3 == 0,
+                 f"section {s.get('name')}: max_articles must divide by 3 to balance it")
+            for feed in s.get("feeds", []):
+                rating = feed.get("allsides", {}).get("rating")
+                need(rating in ALLSIDES,
+                     f"{s.get('name')} / {feed.get('name')}: needs an AllSides rating "
+                     f"({', '.join(ALLSIDES)})")
+                need(feed.get("adfontes", {}).get("reliability") is not None,
+                     f"{s.get('name')} / {feed.get('name')}: needs an Ad Fontes reliability score")
+    outlets = {}
+    for section, feed in all_feeds(paper):
+        where = f"{section} / {feed.get('name')}"
+        need(feed.get("name"), f"{section}: a feed has no name")
+        need(str(feed.get("url", "")).startswith(("http://", "https://")), f"{where}: url must be http(s)")
+        need(feed.get("outlet"), f"{where}: outlet is missing")
+        a, f_ = feed.get("allsides"), feed.get("adfontes")
+        if a:
+            need(a.get("rating") in ALLSIDES, f"{where}: unknown AllSides rating {a.get('rating')!r}")
+            need(a.get("source") and a.get("checked"), f"{where}: AllSides rating needs source and checked")
+        if f_:
+            rel, bias = f_.get("reliability"), f_.get("bias")
+            need(isinstance(rel, (int, float)) and 0 <= rel <= 64, f"{where}: Ad Fontes reliability must be 0-64")
+            need(isinstance(bias, (int, float)) and -42 <= bias <= 42, f"{where}: Ad Fontes bias must be -42 to 42")
+            need(f_.get("source") and f_.get("checked"), f"{where}: Ad Fontes score needs source and checked")
+        for kind, rating in (("AllSides", a), ("Ad Fontes", f_)):
+            if not rating:
+                continue
+            key = (feed.get("outlet"), kind)
+            value = json.dumps(rating, sort_keys=True, default=str)
+            if outlets.setdefault(key, value) != value:
+                errors.append(f"{where}: {kind} rating for {key[0]} differs from another feed of the same outlet")
+    return errors
+
+
+# --------------------------------------------------------------------------
+# Feeds and selection
+# --------------------------------------------------------------------------
+
+def clean_url(url):
+    """Drop tracking parameters and fragments, so the same story isn't printed twice."""
+    parts = urllib.parse.urlsplit(url.strip())
+    query = [(k, v) for k, v in urllib.parse.parse_qsl(parts.query, keep_blank_values=True)
+             if not re.match(r"(utm_|at_|icid$|cmpid$|ref$|source$|ftag$|taid$)", k, re.I)]
+    return urllib.parse.urlunsplit((parts.scheme, parts.netloc.lower(), parts.path,
+                                    urllib.parse.urlencode(query), ""))
+
+
+def title_key(title):
+    return re.sub(r"[^a-z0-9]+", " ", title.lower()).strip()
+
+
+def plain_text(fragment, limit=220):
+    text = re.sub(r"<[^>]+>", " ", fragment or "")
+    text = html.unescape(re.sub(r"\s+", " ", text)).strip()
+    if len(text) > limit:
+        text = text[:limit].rsplit(" ", 1)[0].rstrip(",.;:") + "…"
+    return text
+
+
+def fetch_entries(url, timeout=30):
+    import feedparser  # imported here so `check` works without it
+
+    req = urllib.request.Request(url, headers={
+        "User-Agent": USER_AGENT,
+        "Accept": "application/rss+xml, application/atom+xml, application/xml;q=0.9, */*;q=0.5",
+    })
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        data = resp.read(10_000_000)
+    parsed = feedparser.parse(data)
+    if not parsed.entries:
+        raise ValueError(f"no items ({parsed.get('bozo_exception', 'empty feed')})")
+    return parsed.entries
+
+
+def skip_reason(item, rules):
+    for pat in rules.get("url_patterns", []):
+        if re.search(pat, item["url"], re.I):
+            return f"url matches {pat}"
+    cats = {c.strip().lower() for c in item.get("categories", [])}
+    for cat in rules.get("categories", []):
+        if str(cat).strip().lower() in cats:
+            return f"category {cat}"
+    for pat in rules.get("title_patterns", []):
+        if re.search(pat, item["title"], re.I):
+            return f"title matches {pat}"
+    return None
+
+
+def to_items(entries, feed, section, paper, now):
+    """Feed entries -> printable items, newest rules applied, skipped ones dropped."""
+    import time as _time
+
+    max_age = dt.timedelta(hours=float(paper.get("max_age_hours", 36)))
+    rules = paper.get("skip", {})
+    items, skipped = [], []
+    for e in entries:
+        url = e.get("link") or ""
+        title = plain_text(e.get("title", ""), limit=300)
+        if not url.startswith(("http://", "https://")) or not title:
+            continue
+        stamp = e.get("published_parsed") or e.get("updated_parsed")
+        published = (dt.datetime.fromtimestamp(_time.mktime(stamp), dt.timezone.utc)
+                     if stamp else None)
+        content = ""
+        if feed.get("full_text") and e.get("content"):
+            content = e["content"][0].get("value", "")
+            if len(plain_text(content, limit=10_000)) < 600:   # an excerpt, not the article
+                content = ""
+        item = {
+            "title": title,
+            "url": clean_url(url),
+            "outlet": feed["outlet"],
+            "feed": feed["name"],
+            "section": section,
+            "description": plain_text(e.get("summary", "")),
+            "published": published.isoformat() if published else None,
+            "categories": [t.get("term", "") for t in e.get("tags", []) if t.get("term")],
+            "content": content,
+            "allsides": (feed.get("allsides") or {}).get("rating"),
+        }
+        if published and now - published > max_age:
+            continue
+        reason = skip_reason(item, rules)
+        if reason:
+            skipped.append((item, reason))
+            continue
+        items.append(item)
+    return items, skipped
+
+
+def take_round_robin(queues, limit, seen, caps=None):
+    """One item from each queue in turn, skipping stories already printed."""
+    picked = []
+    caps = caps or [None] * len(queues)
+    counts = [0] * len(queues)
+    queues = [list(q) for q in queues]
+    while len(picked) < limit and any(queues):
+        progressed = False
+        for i, q in enumerate(queues):
+            if len(picked) >= limit:
+                break
+            if caps[i] is not None and counts[i] >= caps[i]:
+                q.clear()
+                continue
+            while q:
+                item = q.pop(0)
+                keys = (item["url"], title_key(item["title"]))
+                if keys[0] in seen or keys[1] in seen:
+                    continue
+                seen.update(keys)
+                picked.append(item)
+                counts[i] += 1
+                progressed = True
+                break
+        if not progressed:
+            break
+    return picked
+
+
+def select_balanced(section, by_feed, seen):
+    """Equal counts from each AllSides group; the most reliable outlets first in each group."""
+    per_bucket = section["max_articles"] // 3
+    picks = {}
+    for bucket in BUCKETS:
+        feeds = [f for f in section["feeds"] if ALLSIDES[f["allsides"]["rating"]] == bucket]
+        feeds.sort(key=lambda f: -float(f["adfontes"]["reliability"]))
+        picks[bucket] = take_round_robin([by_feed.get(f["name"], []) for f in feeds],
+                                         per_bucket, seen, [f.get("max_articles") for f in feeds])
+    n = min(len(p) for p in picks.values())
+    for bucket in BUCKETS:
+        for dropped in picks[bucket][n:]:          # give unprinted stories back
+            seen.discard(dropped["url"])
+            seen.discard(title_key(dropped["title"]))
+        picks[bucket] = picks[bucket][:n]
+    # Interleave so no group fills the top of the section: left, center, right, left, ...
+    ordered = [picks[b][i] for i in range(n) for b in BUCKETS]
+    for item in ordered:
+        item["bucket"] = ALLSIDES[item["allsides"]]
+    return ordered, {b: len(picks[b]) for b in BUCKETS}
+
+
+def make_plan(paper, date, issue, now=None, fetch=fetch_entries):
+    """Fetch every feed and choose the day's articles. Never raises for one bad feed."""
+    now = now or dt.datetime.now(dt.timezone.utc)
+    seen, failed, skipped_total = set(), [], []
+    entries = {}
+
+    for section, feed in all_feeds(paper):
+        try:
+            entries[(section, feed["name"])] = fetch(feed["url"])
+            log(f"feed ok    {section} / {feed['name']}: {len(entries[(section, feed['name'])])} items")
+        except Exception as e:  # noqa: BLE001 - a bad feed is skipped, whatever the error
+            failed.append({"section": section, "feed": feed["name"], "error": str(e)[:200]})
+            log(f"feed FAIL  {section} / {feed['name']}: {e}")
+
+    def items_for(section, feed):
+        found = entries.get((section, feed["name"]))
+        if found is None:
+            return []
+        items, skipped = to_items(found, feed, section, paper, now)
+        skipped_total.extend({"section": section, "title": i["title"], "url": i["url"], "reason": r}
+                             for i, r in skipped)
+        return items
+
+    # Lead story: the first printable story of the first feed that works.
+    lead_name = paper["lead"].get("name", "Lead Story")
+    lead = None
+    for feed in paper["lead"]["feeds"]:
+        for item in items_for(lead_name, feed):
+            lead = item
+            break
+        if lead:
+            break
+    if lead:
+        seen.update((lead["url"], title_key(lead["title"])))
+
+    sections, balance = [], {}
+    for section in paper["sections"]:
+        by_feed = {f["name"]: items_for(section["name"], f) for f in section["feeds"]}
+        if section.get("balance_by_allsides"):
+            chosen, counts = select_balanced(section, by_feed, seen)
+            balance[section["name"]] = counts
+        else:
+            chosen = take_round_robin([by_feed[f["name"]] for f in section["feeds"]],
+                                      section["max_articles"], seen,
+                                      [f.get("max_articles") for f in section["feeds"]])
+        if chosen:
+            sections.append({"name": section["name"], "articles": chosen,
+                             "show_ratings": bool(section.get("balance_by_allsides"))})
+        else:
+            log(f"section {section['name']} is empty today; printing without it")
+
+    plan = {
+        "paper": paper["name"],
+        "date": date.isoformat(),
+        "issue": issue,
+        "title": issue_title(paper, date),
+        "edition": edition_text(paper, date, issue),
+        "lead_section": lead_name,
+        "lead": lead,
+        "sections": sections,
+        "failed_feeds": failed,
+        "skipped": skipped_total,
+        "balance": balance,
+    }
+    plan["article_count"] = (1 if lead else 0) + sum(len(s["articles"]) for s in sections)
+    return plan
+
+
+def issue_title(paper, date):
+    return f"{paper['name']} — {date.strftime('%A')}, {date.day} {date.strftime('%B %Y')}"
+
+
+def edition_text(paper, date, issue):
+    return paper["edition_line"].format(issue=issue)
+
+
+def file_name(paper, date):
+    return f"{re.sub(r'[^A-Za-z0-9]+', '-', paper['name']).strip('-')}-{date.isoformat()}.epub"
+
+
+# --------------------------------------------------------------------------
+# Pages written by the build: summary and glossary
+# --------------------------------------------------------------------------
+
+def _e(text):
+    return html.escape(str(text), quote=True)
+
+
+def summary_page(paper, plan):
+    date = dt.date.fromisoformat(plan["date"])
+    out = [f'<div class="pn-summary"><h1>{_e(paper.get("summary_title", "Today"))}</h1>',
+           f'<p class="pn-edition">{_e(date.strftime("%A"))}, {date.day} {_e(date.strftime("%B %Y"))}'
+           f' · {_e(plan["edition"])} · {plan["article_count"]} articles</p>']
+    groups = []
+    if plan["lead"]:
+        groups.append((plan["lead_section"], [plan["lead"]], False))
+    groups += [(s["name"], s["articles"], s["show_ratings"]) for s in plan["sections"]]
+    for name, articles, ratings in groups:
+        out.append(f'<h2 class="pn-summary-section">{_e(name)}</h2><ul class="pn-summary-list">')
+        for a in articles:
+            meta = _e(a["outlet"]) + (f" · AllSides: {_e(a['allsides'])}" if ratings and a.get("allsides") else "")
+            desc = f'<br/><span class="pn-summary-desc">{_e(a["description"])}</span>' if a.get("description") else ""
+            out.append(f'<li><span class="pn-summary-head">{_e(a["title"])}</span>'
+                       f' <span class="pn-summary-meta">{meta}</span>{desc}</li>')
+        out.append("</ul>")
+    if plan["failed_feeds"]:
+        names = ", ".join(_e(f["feed"]) for f in plan["failed_feeds"])
+        out.append(f'<p class="pn-note">Feeds that could not be read this morning: {names}.</p>')
+    out.append("</div>")
+    return "".join(out)
+
+
+def glossary_page(paper, plan):
+    outlets = {}
+    for section, feed in all_feeds(paper):
+        o = outlets.setdefault(feed["outlet"], {"feeds": [], "allsides": None, "adfontes": None, "note": None})
+        o["feeds"].append((feed["name"], section, feed["url"]))
+        o["allsides"] = o["allsides"] or feed.get("allsides")
+        o["adfontes"] = o["adfontes"] or feed.get("adfontes")
+        o["note"] = o["note"] or feed.get("note")
+    printed = {}
+    for a in ([plan["lead"]] if plan["lead"] else []) + [a for s in plan["sections"] for a in s["articles"]]:
+        printed[a["outlet"]] = printed.get(a["outlet"], 0) + 1
+
+    def day(value):
+        d = value if isinstance(value, dt.date) else dt.date.fromisoformat(str(value))
+        return f"{d.day} {d.strftime('%b %Y')}"
+
+    out = [f'<div class="pn-glossary"><h1>{_e(paper.get("glossary_title", "Sources"))}</h1>']
+    out += [f'<p class="pn-note">{_e(n)}</p>' for n in paper.get("rating_notes", [])]
+    for name in sorted(outlets, key=str.lower):
+        o = outlets[name]
+        out.append(f'<h2 class="pn-glossary-outlet">{_e(name)}</h2>')
+        n = printed.get(name, 0)
+        out.append(f'<p class="pn-glossary-today">In today\'s issue: {n} article{"" if n == 1 else "s"}</p>')
+        if o["allsides"]:
+            a = o["allsides"]
+            out.append(f'<p>AllSides: {_e(a["rating"])} (checked {day(a["checked"])})<br/>'
+                       f'<a href="{_e(a["source"])}">{_e(a["source"])}</a></p>')
+        if o["adfontes"]:
+            f_ = o["adfontes"]
+            out.append(f'<p>Ad Fontes Media: reliability {f_["reliability"]:.2f}, bias {f_["bias"]:+.2f}'
+                       f' (checked {day(f_["checked"])})<br/><a href="{_e(f_["source"])}">{_e(f_["source"])}</a></p>')
+        if o["note"]:
+            out.append(f'<p>{_e(o["note"])}</p>')
+        if not (o["allsides"] or o["adfontes"] or o["note"]):
+            out.append("<p>Not rated: used outside Politics, where no rating is required.</p>")
+        feeds = "".join(f'<li>{_e(fn)} ({_e(sec)})<br/><a href="{_e(u)}">{_e(u)}</a></li>'
+                        for fn, sec, u in o["feeds"])
+        out.append(f'<ul class="pn-glossary-feeds">{feeds}</ul>')
+    out.append("</div>")
+    return "".join(out)
+
+
+def recipe_plan(paper, plan):
+    """What the Calibre recipe needs, in reading order."""
+    page = "https://pocket-news.invalid/"
+    sections = [{"name": paper.get("summary_title", "Today"), "single": True, "articles": [
+        {"title": paper.get("summary_title", "Today"), "url": page + "summary", "kind": "page",
+         "content": summary_page(paper, plan), "description": ""}]}]
+    if plan["lead"]:
+        sections.append({"name": plan["lead_section"], "single": True,
+                         "articles": [dict(plan["lead"], kind="article")]})
+    for s in plan["sections"]:
+        sections.append({"name": s["name"], "single": False, "show_ratings": s["show_ratings"],
+                         "articles": [dict(a, kind="article") for a in s["articles"]]})
+    sections.append({"name": paper.get("glossary_title", "Sources"), "single": True, "articles": [
+        {"title": paper.get("glossary_title", "Sources"), "url": page + "glossary", "kind": "page",
+         "content": glossary_page(paper, plan), "description": ""}]})
+    return {"title": plan["title"], "sections": sections}
+
+
+# --------------------------------------------------------------------------
+# Cover and section banners (Pillow, grayscale baseline JPEG)
+# --------------------------------------------------------------------------
+
+def _font(name, size, bold=False):
+    from PIL import ImageFont
+
+    font = ImageFont.truetype(os.path.join(FONTS, name), size)
+    if bold:
+        try:
+            font.set_variation_by_name("Bold")
+        except Exception:  # noqa: BLE001 - not a variable font; keep the default weight
+            pass
+    return font
+
+
+def _wrap(draw, text, font, width):
+    words, lines, line = text.split(), [], ""
+    for w in words:
+        trial = f"{line} {w}".strip()
+        if draw.textlength(trial, font=font) <= width:
+            line = trial
+        else:
+            if line:
+                lines.append(line)
+            line = w
+    if line:
+        lines.append(line)
+    return lines
+
+
+def _centered(draw, y, text, font, width):
+    w = draw.textlength(text, font=font)
+    draw.text(((width - w) / 2, y), text, font=font, fill=0)
+
+
+def save_jpeg(img):
+    buf = io.BytesIO()
+    img.convert("L").save(buf, "JPEG", quality=JPEG_QUALITY, progressive=False, optimize=False)
+    return buf.getvalue()
+
+
+def make_cover(paper, plan):
+    from PIL import Image, ImageDraw
+
+    W, H = COVER_SIZE
+    margin = 26
+    img = Image.new("L", (W, H), 255)
+    d = ImageDraw.Draw(img)
+    inner = W - 2 * margin
+
+    size = 96
+    mast = _font("UnifrakturMaguntia-Book.ttf", size)
+    while d.textlength(paper["name"], font=mast) > inner and size > 30:
+        size -= 2
+        mast = _font("UnifrakturMaguntia-Book.ttf", size)
+    y = 34
+    _centered(d, y, paper["name"], mast, W)
+    y += int(size * 1.08)
+    d.line((margin, y, W - margin, y), fill=0, width=1)
+    y += 9
+    date = dt.date.fromisoformat(plan["date"])
+    small = _font("SourceSerif4-Variable.ttf", 17)
+    line = f"{date.strftime('%A')}, {date.day} {date.strftime('%B %Y')}".upper()
+    _centered(d, y, line, small, W)
+    y += 25
+    _centered(d, y, plan["edition"], small, W)
+    y += 30
+    d.line((margin, y, W - margin, y), fill=0, width=3)
+    d.line((margin, y + 5, W - margin, y + 5), fill=0, width=1)
+    y += 34
+
+    footer_top = H - 74
+    if plan["lead"]:
+        headline = plan["lead"]["title"]
+        size = 50
+        while size >= 26:
+            head = _font("SourceSerif4-Variable.ttf", size, bold=True)
+            lines = _wrap(d, headline, head, inner)
+            if len(lines) * size * 1.18 <= footer_top - y - 60:
+                break
+            size -= 2
+        block = len(lines) * int(size * 1.18) + 46          # headline, rule and outlet
+        y += max(0, (footer_top - y - block) // 2 - 10)     # centred between the rules
+        for ln in lines:
+            _centered(d, y, ln, head, W)
+            y += int(size * 1.18)
+        y += 14
+        d.line((W / 2 - 40, y, W / 2 + 40, y), fill=0, width=1)
+        y += 14
+        _centered(d, y, plan["lead"]["outlet"].upper(), _font("SourceSerif4-Variable.ttf", 16), W)
+
+    d.line((margin, footer_top, W - margin, footer_top), fill=0, width=1)
+    names = [s["name"] for s in plan["sections"]]
+    foot = _font("SourceSerif4-Variable.ttf", 16)
+    for i, ln in enumerate(_wrap(d, "  ·  ".join(names), foot, inner)[:2]):
+        _centered(d, footer_top + 14 + i * 22, ln, foot, W)
+    return save_jpeg(img)
+
+
+def make_banner(paper, section_name):
+    from PIL import Image, ImageDraw
+
+    W, H = 480, 116
+    img = Image.new("L", (W, H), 255)
+    d = ImageDraw.Draw(img)
+    _centered(d, 6, paper["name"], _font("UnifrakturMaguntia-Book.ttf", 38), W)
+    d.line((24, 54, W - 24, 54), fill=0, width=1)
+    label = " ".join(section_name.upper())
+    size = 30
+    font = _font("SourceSerif4-Variable.ttf", size, bold=True)
+    while d.textlength(label, font=font) > W - 48 and size > 14:
+        size -= 2
+        font = _font("SourceSerif4-Variable.ttf", size, bold=True)
+    _centered(d, 62, label, font, W)
+    d.line((24, H - 10, W - 24, H - 10), fill=0, width=3)
+    d.line((24, H - 4, W - 24, H - 4), fill=0, width=1)
+    return save_jpeg(img)
+
+
+# --------------------------------------------------------------------------
+# EPUB post-processing
+# --------------------------------------------------------------------------
+
+NS = {
+    "opf": "http://www.idpf.org/2007/opf",
+    "dc": "http://purl.org/dc/elements/1.1/",
+    "ncx": "http://www.daisy.org/z3986/2005/ncx/",
+    "x": "http://www.w3.org/1999/xhtml",
+    "svg": "http://www.w3.org/2000/svg",
+    "xlink": "http://www.w3.org/1999/xlink",
+    "c": "urn:oasis:names:tc:opendocument:xmlns:container",
+}
+FONT_TYPES = ("font/", "application/font", "application/x-font", "application/vnd.ms-opentype")
+FONT_EXT = (".ttf", ".otf", ".woff", ".woff2", ".eot")
+IMAGE_EXT = (".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".svg", ".avif", ".tif", ".tiff")
+
+
+class Epub:
+    """Just enough of an EPUB 2 to rewrite: zip entries, the OPF and the NCX."""
+
+    def __init__(self, path):
+        from lxml import etree
+
+        self.etree = etree
+        with zipfile.ZipFile(path) as z:
+            self.files = {n: z.read(n) for n in z.namelist()}
+        container = etree.fromstring(self.files["META-INF/container.xml"])
+        self.opf_path = container.find(".//c:rootfile", NS).get("full-path")
+        self.opf_dir = posixpath.dirname(self.opf_path)
+        self.opf = etree.fromstring(self.files[self.opf_path])
+        self.manifest = self.opf.find("opf:manifest", NS)
+        self.spine = self.opf.find("opf:spine", NS)
+        ncx_item = self.item_by_id(self.spine.get("toc")) if self.spine.get("toc") else None
+        self.ncx_path = self.full(ncx_item.get("href")) if ncx_item is not None else None
+        self.ncx = etree.fromstring(self.files[self.ncx_path]) if self.ncx_path else None
+
+    def full(self, href):
+        return posixpath.normpath(posixpath.join(self.opf_dir, urllib.parse.unquote(href)))
+
+    def rel(self, from_file, to_file):
+        return posixpath.relpath(to_file, posixpath.dirname(from_file) or ".")
+
+    def items(self):
+        return list(self.manifest.findall("opf:item", NS))
+
+    def item_by_id(self, item_id):
+        for it in self.items():
+            if it.get("id") == item_id:
+                return it
+        return None
+
+    def item_by_path(self, path):
+        for it in self.items():
+            if self.full(it.get("href")) == path:
+                return it
+        return None
+
+    def spine_paths(self):
+        out = []
+        for ref in self.spine.findall("opf:itemref", NS):
+            it = self.item_by_id(ref.get("idref"))
+            if it is not None:
+                out.append((ref, self.full(it.get("href"))))
+        return out
+
+    def xml(self, path):
+        parser = self.etree.XMLParser(resolve_entities=False, recover=True)
+        return self.etree.fromstring(self.files[path], parser)
+
+    def put_xml(self, path, root):
+        self.files[path] = self.etree.tostring(root, xml_declaration=True, encoding="utf-8")
+
+    def remove_file(self, path):
+        self.files.pop(path, None)
+        it = self.item_by_path(path)
+        if it is not None:
+            self.manifest.remove(it)
+
+    def add_item(self, path, media_type, prefix):
+        n = 1
+        ids = {it.get("id") for it in self.items()}
+        while f"{prefix}{n}" in ids:
+            n += 1
+        el = self.etree.SubElement(self.manifest, f"{{{NS['opf']}}}item")
+        el.set("id", f"{prefix}{n}")
+        el.set("href", posixpath.relpath(path, self.opf_dir or "."))
+        el.set("media-type", media_type)
+        return el
+
+    def save(self, path):
+        self.put_xml(self.opf_path, self.opf)
+        if self.ncx is not None:
+            self.put_xml(self.ncx_path, self.ncx)
+        tmp = path + ".tmp"
+        with zipfile.ZipFile(tmp, "w") as z:
+            z.writestr(zipfile.ZipInfo("mimetype"), self.files.get("mimetype", b"application/epub+zip"),
+                       compress_type=zipfile.ZIP_STORED)
+            for name, data in self.files.items():
+                if name != "mimetype":
+                    z.writestr(name, data, compress_type=zipfile.ZIP_DEFLATED)
+        os.replace(tmp, path)
+
+
+def _is_xhtml(item):
+    return item.get("media-type") in ("application/xhtml+xml", "text/html")
+
+
+def _resolve(from_file, ref):
+    ref = urllib.parse.unquote(ref.split("#", 1)[0])
+    if not ref or re.match(r"^[a-z][a-z0-9+.-]*:", ref, re.I):
+        return None
+    return posixpath.normpath(posixpath.join(posixpath.dirname(from_file), ref))
+
+
+def _drop(el):
+    """Remove an element, and wrappers it leaves empty (figure, a, div, p, span)."""
+    parent = el.getparent()
+    if parent is None:
+        return
+    tail = el.tail
+    prev = el.getprevious()
+    parent.remove(el)
+    if tail and tail.strip():
+        if prev is not None:
+            prev.tail = (prev.tail or "") + tail
+        else:
+            parent.text = (parent.text or "") + tail
+    local = parent.tag.split("}")[-1] if isinstance(parent.tag, str) else ""
+    if (local in ("figure", "a", "div", "p", "span", "picture") and len(parent) == 0
+            and not (parent.text or "").strip()):
+        _drop(parent)
+
+
+def convert_image(data):
+    """Any image -> grayscale baseline JPEG no larger than 480x800, or None if too small/unreadable."""
+    from PIL import Image
+
+    try:
+        img = Image.open(io.BytesIO(data))
+        img.seek(0)
+        img.load()
+    except Exception:  # noqa: BLE001 - unreadable images are dropped
+        return None, None
+    if img.width < MIN_IMAGE_SIDE or img.height < MIN_IMAGE_SIDE:
+        return None, (img.width, img.height)
+    if img.mode in ("RGBA", "LA", "P", "PA"):
+        img = img.convert("RGBA")
+        bg = Image.new("RGBA", img.size, (255, 255, 255, 255))
+        img = Image.alpha_composite(bg, img)
+    img = img.convert("L")
+    img.thumbnail(COVER_SIZE, Image.LANCZOS)
+    return save_jpeg(img), img.size
+
+
+def postprocess_epub(path, banners, single_sections, max_images):
+    """Images, fonts, page order and section banners. Returns a short report."""
+    book = Epub(path)
+    etree = book.etree
+    report = {"images_kept": 0, "images_dropped_small": 0, "images_dropped_extra": 0,
+              "images_dropped_unreadable": 0, "fonts_removed": 0, "pages_moved": 0}
+
+    # 1. Fonts: none in the book, and no @font-face rules.
+    for it in book.items():
+        href = it.get("href", "").lower()
+        if it.get("media-type", "").startswith(FONT_TYPES) or href.endswith(FONT_EXT):
+            book.remove_file(book.full(it.get("href")))
+            report["fonts_removed"] += 1
+    for it in book.items():
+        if it.get("media-type") == "text/css":
+            p = book.full(it.get("href"))
+            css = book.files[p].decode("utf-8", "replace")
+            css = re.sub(r"@font-face\s*\{[^}]*\}", "", css, flags=re.I)
+            book.files[p] = css.encode("utf-8")
+
+    # 2. Calibre's navigation bars link every article to its menus; the paper has its own TOC.
+    pages = [p for _, p in book.spine_paths()]
+    for p in pages:
+        root = book.xml(p)
+        bars = root.xpath('//*[contains(concat(" ", normalize-space(@class), " "), " calibre_navbar ")]')
+        for bar in bars:
+            _drop(bar)
+        if bars:
+            book.put_xml(p, root)
+
+    # 3. Article images: drop small ones, keep at most max_images per page.
+    cover_paths = set()
+    for meta in book.opf.findall(".//opf:meta[@name='cover']", NS):
+        it = book.item_by_id(meta.get("content"))
+        if it is not None:
+            cover_paths.add(book.full(it.get("href")))
+    used = {}
+    for p in pages:
+        root = book.xml(p)
+        changed = False
+        kept = 0
+        for img in root.xpath("//x:img", namespaces=NS):
+            target = _resolve(p, img.get("src", ""))
+            data = book.files.get(target) if target else None
+            if data is None:
+                _drop(img)
+                changed = True
+                report["images_dropped_unreadable"] += 1
+                continue
+            if target not in used:
+                used[target] = convert_image(data)
+            jpeg, _size = used[target]
+            if jpeg is None:
+                _drop(img)
+                changed = True
+                report["images_dropped_small" if _size else "images_dropped_unreadable"] += 1
+                continue
+            if kept >= max_images:
+                _drop(img)
+                changed = True
+                report["images_dropped_extra"] += 1
+                continue
+            kept += 1
+            report["images_kept"] += 1
+            for attr in ("width", "height", "style", "srcset", "sizes"):
+                img.attrib.pop(attr, None)
+        if changed or kept:
+            book.put_xml(p, root)
+
+    # 4. Re-encode every image still referenced; delete the rest.
+    # (The OPF manifest lists every file, so it doesn't count as a reference; its guide does.)
+    referenced = set(cover_paths)
+    referenced.update(book.full(r.get("href", "")) for r in book.opf.findall(".//opf:guide/opf:reference", NS))
+    for name, data in list(book.files.items()):
+        if name.lower().endswith((".xhtml", ".html", ".htm", ".css", ".ncx")):
+            text = data.decode("utf-8", "replace")
+            for ref in re.findall(r'(?:src|href|xlink:href)\s*=\s*"([^"]+)"', text) + \
+                    re.findall(r"url\(\s*['\"]?([^'\")]+)", text):
+                target = _resolve(name, ref)
+                if target:
+                    referenced.add(target)
+    renames = {}
+    for it in book.items():
+        p = book.full(it.get("href"))
+        if not (it.get("media-type", "").startswith("image/") or p.lower().endswith(IMAGE_EXT)):
+            continue
+        if p not in referenced or p not in book.files:
+            book.remove_file(p)
+            continue
+        jpeg, _ = used.get(p) or convert_image(book.files[p])
+        if jpeg is None:          # a referenced image we can't use (the cover, say): keep a blank-safe copy
+            continue
+        new = p if p.lower().endswith((".jpg", ".jpeg")) else re.sub(r"\.[^./]+$", "", p) + ".jpg"
+        while new != p and new in book.files:
+            new = re.sub(r"(\.jpg)$", r"_1\1", new)
+        book.files.pop(p)
+        book.files[new] = jpeg
+        it.set("href", posixpath.relpath(new, book.opf_dir or "."))
+        it.set("media-type", "image/jpeg")
+        if new != p:
+            renames[p] = new
+    if renames:
+        for name, data in list(book.files.items()):
+            if not name.lower().endswith((".xhtml", ".html", ".htm", ".css", ".ncx")):
+                continue
+            text = data.decode("utf-8", "replace")
+
+            def fix(m, name=name):
+                target = _resolve(name, m.group(2))
+                if target in renames:
+                    return m.group(1) + book.rel(name, renames[target]) + m.group(3)
+                return m.group(0)
+
+            text = re.sub(r'((?:src|href|xlink:href)\s*=\s*")([^"]+)(")', fix, text)
+            book.files[name] = text.encode("utf-8")
+        for ref in book.opf.findall(".//opf:guide/opf:reference", NS):
+            if book.full(ref.get("href", "")) in renames:
+                ref.set("href", posixpath.relpath(renames[book.full(ref.get("href"))], book.opf_dir or "."))
+
+    # 5. Page order: summary first, single-page sections without their one-line menu,
+    #    and a banner at the top of each section.
+    if book.ncx is not None:
+        nav_map = book.ncx.find("ncx:navMap", NS)
+        tops = nav_map.findall("ncx:navPoint", NS)
+        if len(tops) == 1 and tops[0].findall("ncx:navPoint", NS):   # one root node above the sections
+            tops = tops[0].findall("ncx:navPoint", NS)
+        menus_to_park = []
+        for nav in tops:
+            label = "".join(nav.find("ncx:navLabel/ncx:text", NS).itertext()).strip()
+            content = nav.find("ncx:content", NS)
+            children = nav.findall("ncx:navPoint", NS)
+            if label in single_sections and len(children) == 1:
+                menu = book.full(content.get("src").split("#")[0])
+                content.set("src", children[0].find("ncx:content", NS).get("src"))
+                nav.remove(children[0])
+                menus_to_park.append(menu)
+            if label in banners:
+                target = book.full(content.get("src").split("#")[0])
+                img_path = posixpath.join(posixpath.dirname(book.opf_path),
+                                          f"images/pn-banner-{len(book.items())}.jpg")
+                book.files[img_path] = banners[label]
+                book.add_item(img_path, "image/jpeg", "pnbanner")
+                root = book.xml(target)
+                body = root.find("x:body", NS)
+                if body is not None:
+                    div = etree.Element(f"{{{NS['x']}}}div", {"class": "pn-banner"})
+                    etree.SubElement(div, f"{{{NS['x']}}}img",
+                                     {"src": book.rel(target, img_path), "alt": label})
+                    div.tail = body.text
+                    body.text = None
+                    body.insert(0, div)
+                    book.put_xml(target, root)
+        for i, nav in enumerate(book.ncx.iter(f"{{{NS['ncx']}}}navPoint"), start=1):
+            nav.set("playOrder", str(i))
+
+        # Calibre's master index and the parked menus go to the end, out of the reading flow.
+        toc_targets = {book.full(c.get("src").split("#")[0])
+                       for c in book.ncx.iter(f"{{{NS['ncx']}}}content")}
+        refs = book.spine_paths()
+        first_toc = next((i for i, (_, p) in enumerate(refs) if p in toc_targets), 0)
+        park = [r for r, p in refs[:first_toc] if p not in cover_paths and "titlepage" not in p]
+        park += [r for r, p in refs if p in menus_to_park]
+        for ref in park:
+            book.spine.remove(ref)
+            ref.set("linear", "no")
+            book.spine.append(ref)
+            report["pages_moved"] += 1
+        guide = book.opf.find("opf:guide", NS)
+        if guide is not None:
+            for ref in list(guide):
+                if ref.get("type") in ("toc", "masthead"):
+                    guide.remove(ref)
+
+    book.save(path)
+    return report
+
+
+# --------------------------------------------------------------------------
+# Verify
+# --------------------------------------------------------------------------
+
+def jpeg_info(data):
+    """Read the frame header straight from the JPEG markers: SOF0 is baseline, SOF2 progressive."""
+    if data[:2] != b"\xff\xd8":
+        return None
+    i = 2
+    while i + 4 <= len(data):
+        if data[i] != 0xFF:
+            i += 1
+            continue
+        marker = data[i + 1]
+        if marker == 0xFF:
+            i += 1
+            continue
+        if marker in (0xD8, 0x01) or 0xD0 <= marker <= 0xD7:
+            i += 2
+            continue
+        if marker in (0xD9, 0xDA):
+            return None
+        length = int.from_bytes(data[i + 2:i + 4], "big")
+        if 0xC0 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC):
+            return {"sof": marker,
+                    "height": int.from_bytes(data[i + 5:i + 7], "big"),
+                    "width": int.from_bytes(data[i + 7:i + 9], "big"),
+                    "components": data[i + 9]}
+        i += 2 + length
+    return None
+
+
+def verify_epub(path, paper):
+    """Every rule the X4 and the paper's neutrality need, checked in the finished file."""
+    book = Epub(path)
+    problems, lines = [], []
+    images = 0
+    for name, data in sorted(book.files.items()):
+        low = name.lower()
+        if low.endswith(FONT_EXT):
+            problems.append(f"font file in the book: {name}")
+        if low.endswith(IMAGE_EXT) or data[:2] == b"\xff\xd8" or data[:8] == b"\x89PNG\r\n\x1a\n":
+            images += 1
+            info = jpeg_info(data)
+            if not info:
+                problems.append(f"not a JPEG: {name}")
+                continue
+            kind = {0xC0: "baseline", 0xC2: "progressive"}.get(info["sof"], f"SOF{info['sof'] - 0xC0}")
+            lines.append(f"  {name}: {kind}, {info['components']} component(s), {info['width']}x{info['height']}")
+            if info["sof"] != 0xC0:
+                problems.append(f"{name}: {kind} JPEG, not baseline")
+            if info["components"] != 1:
+                problems.append(f"{name}: {info['components']} colour components, not grayscale")
+            if info["width"] > 480 or info["height"] > 800:
+                problems.append(f"{name}: {info['width']}x{info['height']} is larger than 480x800")
+        if low.endswith(".css") and re.search(rb"@font-face", data, re.I):
+            problems.append(f"@font-face in {name}")
+    for it in book.items():
+        if it.get("media-type", "").startswith(FONT_TYPES):
+            problems.append(f"font in the manifest: {it.get('href')}")
+
+    rules = paper.get("skip", {})
+    buckets = {b: 0 for b in BUCKETS}
+    articles = 0
+    for _, p in book.spine_paths():
+        root = book.xml(p)
+        for a in root.xpath('//x:p[@class="pn-source-link"]/x:a', namespaces=NS):
+            articles += 1
+            url = a.get("href", "")
+            for pat in rules.get("url_patterns", []):
+                if re.search(pat, url, re.I):
+                    problems.append(f"skipped content in the book ({pat}): {url}")
+        for h in root.xpath('//x:h1[@class="pn-headline"]', namespaces=NS):
+            title = "".join(h.itertext())
+            for pat in rules.get("title_patterns", []):
+                if re.search(pat, title, re.I):
+                    problems.append(f"skipped headline in the book ({pat}): {title}")
+        for span in root.xpath('//x:span[starts-with(@class, "pn-rating pn-bucket-")]', namespaces=NS):
+            buckets[span.get("class").rsplit("-", 1)[-1]] += 1
+    if len(set(buckets.values())) > 1:
+        problems.append(f"Politics is unbalanced: {buckets}")
+
+    title = book.opf.find(".//dc:title", NS)
+    series = book.opf.find(".//opf:meta[@name='calibre:series']", NS)
+    index = book.opf.find(".//opf:meta[@name='calibre:series_index']", NS)
+    toc = []
+    if book.ncx is not None:
+        nav_map = book.ncx.find("ncx:navMap", NS)
+        for nav in nav_map.findall("ncx:navPoint", NS):
+            toc.append("".join(nav.find("ncx:navLabel/ncx:text", NS).itertext()).strip())
+    report = [
+        f"File:     {os.path.basename(path)}",
+        f"Title:    {title.text if title is not None else '?'}",
+        f"Series:   {series.get('content') if series is not None else '?'}"
+        f" #{index.get('content') if index is not None else '?'}",
+        f"Contents: {' | '.join(toc)}",
+        f"Articles: {articles} with a source line; Politics by AllSides group: "
+        f"{', '.join(f'{BUCKET_LABEL[b]} {n}' for b, n in buckets.items())}",
+        f"Images:   {images}",
+        *lines,
+        f"Fonts:    {'none' if not any('font' in x for x in problems) else 'FOUND'}",
+    ]
+    return problems, report
+
+
+# --------------------------------------------------------------------------
+# Library (through the running calibre-server, so it never sees a stale database)
+# --------------------------------------------------------------------------
+
+def calibredb(*args, check=True):
+    cmd = ["calibredb", "--with-library", LIBRARY_URL, *args]
+    res = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+    if check and res.returncode != 0:
+        raise RuntimeError(f"{' '.join(cmd[:4])} {args[0]} failed: {res.stderr.strip()[-500:]}")
+    return res.stdout
+
+
+def library_issues(series):
+    out = calibredb("list", "--fields", "title,series,series_index", "--for-machine",
+                    "--search", f'series:"={series}"')
+    return json.loads(out or "[]")
+
+
+def read_state():
+    try:
+        with open(os.path.join(STATE_DIR, "state.json"), encoding="utf-8") as f:
+            return json.load(f)
+    except (FileNotFoundError, json.JSONDecodeError):
+        return {"last_issue": 0}
+
+
+def write_state(state):
+    os.makedirs(STATE_DIR, exist_ok=True)
+    tmp = os.path.join(STATE_DIR, "state.json.tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(state, f, indent=2)
+    os.replace(tmp, os.path.join(STATE_DIR, "state.json"))
+
+
+# --------------------------------------------------------------------------
+# Commands
+# --------------------------------------------------------------------------
+
+def today(paper):
+    return dt.datetime.now(ZoneInfo(paper["schedule"]["timezone"])).date()
+
+
+def cmd_check(args):
+    paper = load_paper(args.paper)
+    errors = check_paper(paper)
+    for e in errors:
+        print(f"ERROR {e}")
+    if not errors:
+        total = 1 + sum(s["max_articles"] for s in paper["sections"])
+        print(f"paper.yaml OK: {len(paper['sections'])} sections, "
+              f"{sum(1 for _ in all_feeds(paper))} feeds, up to {total} articles")
+    return 1 if errors else 0
+
+
+def cmd_plan(args):
+    paper = load_paper(args.paper)
+    errors = check_paper(paper)
+    if errors:
+        for e in errors:
+            print(f"ERROR {e}")
+        return 1
+    date = dt.date.fromisoformat(args.date) if args.date else today(paper)
+    plan = make_plan(paper, date, issue=0)
+    print(f"\n{plan['title']}  ({plan['article_count']} articles)")
+    if plan["lead"]:
+        print(f"\n{plan['lead_section']}\n  {plan['lead']['title']}  [{plan['lead']['outlet']}]")
+    for s in plan["sections"]:
+        print(f"\n{s['name']}")
+        for a in s["articles"]:
+            extra = f" · AllSides {a['allsides']}" if s["show_ratings"] else ""
+            print(f"  {a['title'][:90]}  [{a['outlet']}{extra}]")
+    if plan["balance"]:
+        print(f"\nBalance: {plan['balance']}")
+    print(f"\nSkipped as opinion, analysis or sponsored: {len(plan['skipped'])}")
+    for s in plan["skipped"][:40]:
+        print(f"  {s['section']}: {s['title'][:70]}  ({s['reason']})")
+    if plan["failed_feeds"]:
+        print(f"\nFailed feeds: {', '.join(f['feed'] for f in plan['failed_feeds'])}")
+    if args.json:
+        with open(args.json, "w", encoding="utf-8") as f:
+            json.dump(plan, f, indent=2)
+    return 0
+
+
+def cmd_build(args):
+    paper = load_paper(args.paper)
+    errors = check_paper(paper)
+    if errors:
+        for e in errors:
+            log(f"ERROR {e}")
+        return 1
+    date = dt.date.fromisoformat(args.date) if args.date else today(paper)
+    title = issue_title(paper, date)
+
+    os.makedirs("/tmp/pocket-news", exist_ok=True)
+    with open("/tmp/pocket-news/build.lock", "w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            log("another build is running; not starting a second one")
+            return 1
+
+        state = read_state()
+        existing = library_issues(paper["name"]) if args.library else []
+        same_day = [b for b in existing if b.get("title") == title]
+        if same_day and not args.force:
+            log(f"{title} is already in the library; use --force to rebuild it")
+            return 0
+        if same_day:
+            issue = int(float(same_day[0].get("series_index") or 0)) or state["last_issue"]
+        else:
+            issue = max([state.get("last_issue", 0)] +
+                        [int(float(b.get("series_index") or 0)) for b in existing]) + 1
+
+        log(f"building {title}, issue {issue}")
+        state["last_attempt"] = dt.datetime.now(dt.timezone.utc).isoformat()
+        plan = make_plan(paper, date, issue)
+        if plan["article_count"] == 0:
+            log("no articles at all; nothing to publish")
+            state["last_result"] = "failed: no articles"
+            if args.library:
+                write_state(state)
+            return 1
+
+        work = tempfile.mkdtemp(prefix="build-", dir="/tmp/pocket-news")
+        try:
+            plan_path = os.path.join(work, "plan.json")
+            with open(plan_path, "w", encoding="utf-8") as f:
+                json.dump(recipe_plan(paper, plan), f)
+            cover = os.path.join(work, "cover.jpg")
+            with open(cover, "wb") as f:
+                f.write(make_cover(paper, plan))
+            out = os.path.join(work, file_name(paper, date))
+
+            env = dict(os.environ, POCKET_NEWS_PLAN=plan_path, POCKET_NEWS_STYLE=STYLE)
+            cmd = ["ebook-convert", RECIPE, out,
+                   "--title", title, "--authors", paper["name"], "--publisher", paper["name"],
+                   "--series", paper["name"], "--series-index", str(issue),
+                   "--pubdate", date.isoformat(), "--language", "en",
+                   "--cover", cover, "--epub-version", "2", "--no-default-epub-cover",
+                   "--output-profile", "generic_eink"]
+            log("running ebook-convert")
+            res = subprocess.run(cmd, env=env, timeout=1500, capture_output=True, text=True)
+            sys.stdout.write("".join(l + "\n" for l in res.stdout.splitlines()
+                                     if re.search(r"(?i)(fail|error|warn|could not|skipp)", l))[-6000:])
+            if res.returncode != 0 or not os.path.exists(out):
+                log(f"ebook-convert failed ({res.returncode}): {res.stderr.strip()[-1500:]}")
+                raise RuntimeError("ebook-convert failed")
+
+            banners = {s["name"]: make_banner(paper, s["name"]) for s in recipe_plan(paper, plan)["sections"]}
+            singles = {s["name"] for s in recipe_plan(paper, plan)["sections"] if s["single"]}
+            pp = postprocess_epub(out, banners, singles, int(paper.get("max_images_per_article", 2)))
+            log(f"post-processing: {pp}")
+            problems, report = verify_epub(out, paper)
+            for line in report:
+                log(line)
+            if problems:
+                for p in problems:
+                    log(f"VERIFY FAILED: {p}")
+                raise RuntimeError("the EPUB failed verification")
+
+            if args.out:
+                os.makedirs(args.out, exist_ok=True)
+                shutil.copy2(out, os.path.join(args.out, os.path.basename(out)))
+                log(f"copied to {os.path.join(args.out, os.path.basename(out))}")
+            if args.library:
+                for b in same_day:
+                    calibredb("remove", "--permanent", str(b["id"]))
+                calibredb("add", "--title", title, "--authors", paper["name"],
+                          "--series", paper["name"], "--series-index", str(issue),
+                          "--languages", "eng", out)
+                issues = sorted(library_issues(paper["name"]),
+                                key=lambda b: float(b.get("series_index") or 0), reverse=True)
+                old = [str(b["id"]) for b in issues[int(paper.get("keep_issues", 7)):]]
+                if old:
+                    calibredb("remove", "--permanent", ",".join(old))
+                    log(f"deleted {len(old)} old issue(s)")
+                state.update(last_issue=issue, last_success=date.isoformat(),
+                             last_result=f"ok: {plan['article_count']} articles",
+                             failed_feeds=[f["feed"] for f in plan["failed_feeds"]])
+                write_state(state)
+            log(f"done: {title}, {plan['article_count']} articles, "
+                f"{len(plan['failed_feeds'])} failed feed(s), {len(plan['skipped'])} skipped")
+            return 0
+        except Exception as e:  # noqa: BLE001 - logged and reported to the scheduler
+            log(f"build failed: {e}")
+            if args.library:
+                state["last_result"] = f"failed: {e}"
+                write_state(state)
+            return 1
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+
+
+def cmd_verify(args):
+    paper = load_paper(args.paper)
+    problems, report = verify_epub(args.epub, paper)
+    print("\n".join(report))
+    for p in problems:
+        print(f"FAIL {p}")
+    print("OK: every check passed" if not problems else f"{len(problems)} problem(s)")
+    return 1 if problems else 0
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--paper", default=PAPER, help="path to paper.yaml")
+    sub = ap.add_subparsers(dest="command", required=True)
+    sub.add_parser("check")
+    p = sub.add_parser("plan")
+    p.add_argument("--date")
+    p.add_argument("--json", help="also write the plan to this file")
+    b = sub.add_parser("build")
+    b.add_argument("--date")
+    b.add_argument("--force", action="store_true", help="rebuild an issue that already exists")
+    b.add_argument("--out", help="also copy the EPUB to this folder")
+    b.add_argument("--no-library", dest="library", action="store_false",
+                   help="don't add it to the library (a test build)")
+    v = sub.add_parser("verify")
+    v.add_argument("epub")
+    args = ap.parse_args(argv)
+    return {"check": cmd_check, "plan": cmd_plan, "build": cmd_build, "verify": cmd_verify}[args.command](args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

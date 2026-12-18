@@ -45,6 +45,8 @@ After that, a push to `main` that changes a compose file is redeployed by Portai
    | `pihole.home.arpa` | `http://172.20.0.1:8081` (`docker_proxy_gateway`) |
    | `portainer.home.arpa` | `https://portainer:9443`, websockets on |
 
+   Since Week 12, one more host **without** a certificate or Force SSL: `news.home.arpa` → `http://news:8080`, for the Pocket News catalog, which the e-reader reads over plain HTTP ([runbook](runbooks/pocket-news.md#nginx-proxy-manager-proxy-host-once-per-server)).
+
 NPM's proxy hosts live in its own database, not in this repo; that gap is explained in ADR 0005. Since Week 9 they're in the nightly backup, so a rebuild can restore them instead of clicking them in again.
 
 ### Remote access (WireGuard)
@@ -67,7 +69,7 @@ A phone reaches the LAN and uses Pi-hole from anywhere through a WireGuard tunne
 
 ### Backups and recovery
 
-The `backup` role ([ADR 0008](adr/0008-backups.md)) backs up state, not config: only the four Docker volumes that `site.yml` and Git can't recreate (Pi-hole, NPM's data and certificates, Portainer).
+The `backup` role ([ADR 0008](adr/0008-backups.md)) backs up state, not config: only the four Docker volumes that `site.yml` and Git can't recreate (Pi-hole, NPM's data and certificates, Portainer). The Pocket News library (`news_library`) is left out on purpose: it holds only the last 7 issues, which the feeds rebuild ([ADR 0010](adr/0010-pocket-news.md)).
 
 - **Nightly at 02:30**, from a systemd timer. Pi-hole, NPM and Portainer stop for about 6 seconds so their databases are copied in a consistent state.
 - **Archives** go to `/var/backups/homelab/` on the server, root-only, kept for 7 days. They hold password hashes and private keys.

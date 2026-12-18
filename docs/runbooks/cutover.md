@@ -575,7 +575,7 @@ Whatever you roll back to, `mark "ROLLBACK: <what and why>"` first, so the log s
 - ☑ Watch Pi-hole's Query Log and dashboard, and `ssh homelab-prod "docker ps"`, a few times a day. *2026-11-29: 4 containers up, 0 restarts, Pi-hole healthy, 0 failed units; 69,506 queries from 25 clients in 24 hours, 36 % blocked.*
 - ☑ The morning after: the first nightly backup ran. `ssh homelab-prod "systemctl list-timers homelab-backup.timer"` shows a `LAST` time of 02:30, and `ssh -t homelab-prod "sudo ls -l /var/backups/homelab/"` shows four archives. *2026-11-29: `Backup finished: 2026-11-29_0230`, four archives, all pass `gzip -t`.*
 - ☐ Pull it: `ansible-playbook -i inventories/prod playbooks/backup-pull.yml`.
-- ☐ The automatic reboot at 04:00 (when updates need one) didn't leave anything down. *Not seen yet: on 2026-11-29 the 06:28 updates only removed old kernels, and no reboot was pending.*
+- ☑ The automatic reboot at 04:00 (when updates need one) didn't leave anything down. *The first one was on 2026-12-11: logind announced the 04:00 reboot from 03:50, and the server was back at 04:02:18. Every container was up on 2026-12-18; whether anything was down on the morning of the 11th is unverified.*
 - ☑ The gateway's Device List: no device still on a gateway lease. Power-cycle any straggler. *2026-11-29: after **Clear and Rescan for Devices**, every device that's on shows Allocation `static` (an address the gateway didn't give out); none needed power-cycling.*
 
 **Tidy up**

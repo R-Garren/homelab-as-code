@@ -1,6 +1,6 @@
 # Week 12: Pocket News, a daily newspaper for the e-reader
 
-**Date:** 17 Dec 2026 · **Status:** in progress: live on production since 17 Dec (issue No. 1 built by hand and loaded on the X4); the first unattended 04:30 firing and the rest of the X4 checks are pending
+**Date:** 17 Dec 2026 · **Status:** done: live on production since 17 Dec; the first unattended 04:30 build made issue No. 2 on 18 Dec, and the X4 downloaded it. The order, banners, source lines and sleep-screen cover on the X4 are still unverified
 
 ## Goal
 
@@ -59,6 +59,18 @@ Decided on the evening of 17 Dec: merge and roll out to production tonight, then
 - **Read-only checks afterwards:** `build.py verify` on the production EPUB passes (26 images, all `baseline, 1 component(s)`, ≤480×800; no fonts; Politics 3 / 3 / 3). `docker logs news` shows no errors. `state.json` records `last_issue: 1`, `last_success: 2026-12-17`, no failed feeds.
 - **The X4:** the issue loaded on the X4. The order of the paper and the banners, the outlet lines and source links, and the cover on the sleep screen are unverified so far.
 
+### First unattended issue (18 Dec, morning)
+
+Read-only checks on production over SSH.
+
+- **Reboot:** none this morning (`uptime -s` 2026-12-11 04:02:17). The first 04:00 automatic reboot happened on 11 Dec: the previous boot's journal has logind announcing "The system will reboot at Fri 2026-12-11 04:00:00 EST" from 03:50, and it ended at 04:00:33.
+- **`news`:** `Up 10 hours (healthy)`, restart count 0.
+- **The 04:30 run:** `starting the build` at 04:30:00, all 27 feeds ok (The Hill and Kotaku included), one Calibre pass, so no article failed and none was replaced. `done: Pocket News — Friday, 18 December 2026, 30 articles, 0 failed feed(s), 17 skipped` at 04:30:22. At 05:00: "today's paper is already in the library; no retry needed".
+- **Library:** `calibredb list` (through the content server, `--with-library http://localhost:8080`) shows id 2, "Pocket News — Friday, 18 December 2026", series_index 2.0, next to id 1. `state.json`: `last_issue: 2`, `last_success: 2026-12-18`, `last_result: "ok: 30 articles"`, no failed feeds.
+- **`build.py verify`** on No. 2's EPUB in the library: every check passed (series #2, 30 articles with source lines, Politics 3 / 3 / 3, 26 images all `baseline, 1 component(s)`, cover 480×800, no fonts).
+- **Backup:** the timer's last run was 02:30:08, and the service logged `Backup finished: 2026-12-18_0230`. The `news` container had been running since 22:41 the night before.
+- **The X4:** No. 2 showed up, and I downloaded it.
+
 ### Wiring
 
 - `news` added to `portainer_stacks_list` in both inventories.
@@ -78,10 +90,10 @@ Decided on the evening of 17 Dec: merge and roll out to production tonight, then
 - [x] A manual build on the VM: `Pocket-News-2026-12-17.epub`, title `Pocket News — Thursday, 17 December 2026`, series `Pocket News` #1, contents Today's Reading | Lead Story | Politics | Financial | Technology | Science | Play | Glossary of Sources, 30 articles, Politics 3/3/3; `verify` passes
 - [x] `http://news.home.arpa/opds` (through the VM's NPM, `curl --resolve`) lists the issue from the desktop and downloads the EPUB, which passes `verify` again on the desktop
 - [x] After `docker restart news` the library is still there and the next run is 04:30 EST
-- [ ] The scheduler actually fires at 04:30 (first chance: 18 Dec, checked on production)
+- [x] The scheduler actually fires at 04:30: on production on 18 Dec, issue No. 2 built at 04:30 with no retry needed
 - [x] A second `site.yml` run reports `changed=0` (`ok=57 changed=0`)
 - [x] Production: `news` stack created (on the second `site.yml` run, `failed=0`), `news.home.arpa` resolves and is proxied, issue No. 1 built by hand; `verify` passes on it
-- [x] On the X4 (mine), against production: issue No. 1 loaded
+- [x] On the X4 (mine), against production: issue No. 1 loaded, and No. 2 showed up and downloaded on 18 Dec
 - [ ] On the X4: the order of the paper and the banners (unverified)
 - [ ] On the X4: each article's outlet line and source link (unverified)
 - [ ] On the X4: the cover shown while asleep (unverified)

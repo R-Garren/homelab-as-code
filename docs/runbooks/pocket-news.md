@@ -1,6 +1,6 @@
 # Pocket News runbook
 
-How to look after the daily paper from [ADR 0010](../adr/0010-pocket-news.md): changing the paper, building an issue by hand, and finding out why one is missing. Everything runs in the `news` container (`stacks/news/`); the paper itself is defined in [`stacks/news/paper.yaml`](../../stacks/news/paper.yaml).
+How to look after the daily paper from [ADR 0010](../adr/0010-pocket-news.md) (and its My Day page, [ADR 0011](../adr/0011-homelab-status-file.md)): changing the paper, building an issue by hand, and finding out why one is missing. Everything runs in the `news` container (`stacks/news/`); the paper itself is defined in [`stacks/news/paper.yaml`](../../stacks/news/paper.yaml).
 
 | | |
 | --- | --- |
@@ -52,12 +52,12 @@ A build takes a few minutes. Its log ends with `done: Pocket News — …, N art
 | Group | Checks | When one fails |
 | --- | --- | --- |
 | X4-safety | A readable EPUB (mimetype first and stored, every manifest file present, spine items in the manifest, well-formed pages); every image a baseline, grayscale JPEG no larger than 480×800; no font files, fonts in the manifest or `@font-face` | The build repairs it (drops the bad image with its `<img>`, removes the font or the rule), verifies again, and stops only if a problem survives: `VERIFY FAILED after repair`. `verify` exits 1 |
-| Content | Skip patterns (opinion, sponsored) in the book; Politics balance; the front page against the book (entries and count); the glossary counts; empty sections; the title page out of the reading order and the cover in the metadata and guide; the front page's layout (no `<h1>`, links or ratings, one description); the section name not repeated; source links (href equals the text without spaces); one deck at most, never repeating the first paragraph; one `###` end mark before the source line | A `VERIFY WARNING` line in the log; the paper still goes to the library. `verify` prints `WARN` and exits 0 |
+| Content | Skip patterns (opinion, sponsored) in the book; Politics balance; the front page against the book (entries and count); the glossary counts; empty sections; the title page out of the reading order and the cover in the metadata and guide; the front page's layout (no `<h1>`, links or ratings, one description); the section name not repeated; source links (href equals the text without spaces); one deck at most, never repeating the first paragraph; one `###` end mark before the source line; My Day is page 2, and present when `paper.yaml` has `my_day` | A `VERIFY WARNING` line in the log; the paper still goes to the library. `verify` prints `WARN` and exits 0 |
 
 ### Reading the build log
 
 ```bash
-docker logs news --since 24h | grep -E "pass [0-9]|Failed to download article|balance:|X4-SAFETY|repair:|VERIFY|done:|build failed"
+docker logs news --since 24h | grep -E "pass [0-9]|Failed to download article|balance:|weather|homelab status|X4-SAFETY|repair:|VERIFY|done:|build failed"
 ```
 
 - **`pass N: … could not be downloaded`:** the build chooses replacements and runs Calibre again, up to 3 passes. Under each `Failed to download article` line is Calibre's traceback: an `HTTP Error 403` in `pn_download` means the site refused the page; an error in `pn_article` is a recipe bug.
@@ -65,6 +65,7 @@ docker logs news --since 24h | grep -E "pass [0-9]|Failed to download article|ba
 - **`balance: … a group is empty`:** no article from one group could be downloaded. Politics prints as it is, with an italic note under it on the front page ("Politics is unbalanced today: no … article could be downloaded").
 - **`X4-SAFETY` and `repair:`:** an image or font that the X4 can't take was dropped. The article keeps its text.
 - **`VERIFY WARNING`:** a content check that didn't hold; the paper published anyway. Look into it during the day.
+- **`WARNING: weather unavailable this morning: …` / `WARNING: homelab status unavailable: …`:** My Day printed the "unavailable" line instead (see [My Day](#my-day)).
 
 To see the scheduler's next runs: `docker exec news python3 /app/scheduler.py next`.
 
@@ -106,7 +107,70 @@ The name itself comes from Pi-hole (`news.home.arpa` in `FTLCONF_dns_hosts`, `st
 
 What the paper looks like on the X4, and why:
 
-- **Today's Reading:** one line per article (headline and outlet), the lead story with its description. The chapter menu is the way to jump; there are no links.
+- **Today's Reading:** one line per article (headline and outlet), the lead story with its description, and one bold line for My Day. The chapter menu is the way to jump; there are no links.
+- **My Day:** the weather and the homelab's health, about a page (below).
 - **Each article:** headline, an italic deck (the feed's description, left out when it repeats the first paragraph), the byline, the text, `###`, then the source.
 - **`###` and no symbols:** the paper embeds no fonts, and CrossInk's built-in reading fonts (Bitter, Lexend Deca) have no ■ or ∎. Check any new symbol against them first.
 - **Source links show spaces** (`https:// www. npr. org/ …`): CrossInk only breaks lines at spaces and dashes, so a long link would run off the screen. The real address, in the link itself, has no spaces.
+
+## My Day
+
+A short page right after Today's Reading, with its own banner: **the weather** for Kingston, TN, and **the homelab's health**. Both are set in the `my_day` block of `paper.yaml`; taking the block out prints the paper without the page (and without its line on Today's Reading).
+
+### Weather
+
+From the National Weather Service API (`api.weather.gov`): free, no key, a User-Agent that names the app. Each build looks up the point (`/points/35.88,-84.51`: office **MRX**, grid **50,46** on 18 Dec 2026; the point lookup is repeated daily because NWS can move a grid), then the forecast (`?units=us`) and the active alerts for the point.
+
+- **Today** (high), **Tonight** (low) and **one line for tomorrow**, each with the short forecast and the chance of rain or snow; then every active alert's headline, or "No active alerts."
+- Periods are chosen by date and time, so a pre-dawn "Overnight" period at 04:30 is skipped.
+- **The repo is public:** `paper.yaml` holds the town and its center rounded to 2 decimals. `build.py check` refuses more decimals.
+- **NWS down or slow:** 5 s per request, 10 s for all three. Past that, or on any error, the page says **"Weather unavailable this morning"**, the log has `WARNING: weather unavailable this morning: <reason>`, and the paper goes on. If only the alerts fail, the forecast still prints with "Weather alerts unavailable."
+
+Check it from the control node:
+
+```bash
+curl -s -A "PocketNews/1.0 (+https://github.com/R-Garren/homelab-as-code)" https://api.weather.gov/points/35.88,-84.51 | python3 -m json.tool | grep -E '"(gridId|gridX|gridY|forecast)"'
+```
+
+### Homelab health
+
+Written at 04:20 by the `homelab_status` role ([README](../../roles/homelab_status/README.md)) to `/opt/homelab/status/status.json`, which the `news` stack mounts **read-only** at `/status`. The container gets no Docker socket and no secret ([ADR 0011](../adr/0011-homelab-status-file.md)).
+
+One line per area, OK or CHECK; only a CHECK line gets details under it:
+
+| Line | CHECK when (limits in `paper.yaml`) |
+| --- | --- |
+| Containers: N of M healthy | any container not running, not healthy, or with restarts > 0 |
+| Last boot …, up … | never (shown for the 04:00 reboot) |
+| Updates: N pending (N security), … | a reboot is pending, or security updates are waiting |
+| Disk: / N% used | a disk at 85 % or more |
+| Backup: ran HH:MM …, N of M volumes | the backup isn't `ok`, or is more than 26 h old |
+| Failed units: N | any |
+| Pi-hole: N queries, N% blocked (24 h) | no queries at all |
+| WireGuard: phone 3 h ago (or never) | a live peer that isn't in the inventory |
+| Certificate: N days left (date) | fewer than 30 days. Left off the page where `homelab_status_cert_host` is empty (the test VM) |
+
+A section the script couldn't check is a CHECK with its error under it. **"Homelab status unavailable"** means the file was missing, unreadable, another schema, or more than 2 hours old; the log says which (`WARNING: homelab status unavailable: …`). Work it out on the server, no `sudo` needed:
+
+```bash
+systemctl list-timers homelab-status.timer
+journalctl -u homelab-status.service -n 5
+ls -l /opt/homelab/status/status.json
+docker exec news ls -l /status/status.json      # the same file, seen through the mount
+```
+
+Write it again now: `sudo systemctl start homelab-status.service`.
+
+### Changing My Day's look
+
+- **Every class needs its own CSS rule, and no two rules may come out identical.** Calibre renames a class with no rule, and it also **merges classes whose final styles are the same**: on 18 Dec `div.pn-myday { margin: 0 }` came out as `div.pn-summary`, and `verify` lost track of the page. Make each new rule differ from every other one (by element, too).
+- My Day must stay free of the article and summary classes (`pn-headline`, `pn-source*`, `pn-edition`, `pn-summary-list`, `pn-byline`), or the front-page checks will count it. Its line on Today's Reading (`p.pn-summary-myday`) stays outside the summary lists for the same reason.
+- Symbols: `°` and `·` passed the font check against CrossInk's Bitter and Lexend Deca; arrows (`→ ↑ ↓`) are missing from Lexend Deca. Status words are plain OK and CHECK.
+
+### Rolling it out to production
+
+One server change per day; the test VM first.
+
+1. **Merge** the pull request in the daytime, away from 04:30. Portainer's Git poll redeploys `news` with the new mount within about 5 minutes. The role isn't on the server yet, so Docker creates the empty `/opt/homelab/status` (root, `0755`), and My Day says "Homelab status unavailable" (the weather works at once).
+2. **On a later day than the formatting merge,** run `site.yml` against prod yourself. The role installs the script, its settings and the timer, and its handler writes `status.json` straight away.
+3. **The next morning,** open My Day on the X4: every line should be OK, with the certificate at about 369 days. Then check from outside: `systemctl list-timers homelab-status.timer` ran at 04:20, and `docker logs news --since 12h | grep "homelab status"` shows `all OK` (or the CHECKs).

@@ -31,6 +31,8 @@ Calibre is GPLv3, the fonts are OFL, and the Python libraries are Debian's packa
 
 **Order of the paper:** cover (masthead, date, `Vol. I · No. N` and one lead headline) → Today's Reading (every headline with its outlet; only the lead keeps its one-line description) → the lead story → Politics → Financial → Technology → Science → Play → Glossary of Sources. Sections print in the order they're listed in `paper.yaml`. A section with no usable articles is left out; the build fails only if there are no articles at all, or the file isn't safe for the X4 even after repair.
 
+**My Day** (added 18 Dec 2026, on branch `news-my-day`): a page between Today's Reading and the lead story, with the local weather and the homelab's health. How the health reaches the paper is [ADR 0011](0011-homelab-status-file.md).
+
 **Changed 18 Dec 2026:** until then any failed `verify` check stopped the build. On 18 Dec a test build lost a Hill article on its last pass, Politics came out 3/2/3, and the whole paper was refused. Content checks are now warnings, and only X4-safety problems, after a repair, can stop a paper.
 
 **30 articles:** the lead story, then Politics 9, Financial 5, Technology 5, Science 5 and Play 5.

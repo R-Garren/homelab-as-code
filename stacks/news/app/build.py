@@ -26,6 +26,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import urllib.parse
 import urllib.request
 import zipfile
@@ -65,6 +66,7 @@ BUCKET_LABEL = {"left": "Left / Lean Left", "center": "Center", "right": "Lean R
 COVER_SIZE = (480, 800)
 MIN_IMAGE_SIDE = 100   # smaller images are tracking pixels and icons
 JPEG_QUALITY = 80
+NWS_API = "https://api.weather.gov"
 
 
 def log(msg):
@@ -157,6 +159,23 @@ def check_paper(paper):
             value = json.dumps(rating, sort_keys=True, default=str)
             if outlets.setdefault(key, value) != value:
                 errors.append(f"{where}: {kind} rating for {key[0]} differs from another feed of the same outlet")
+    my_day = paper.get("my_day")
+    if my_day is not None:
+        need(isinstance(my_day, dict) and my_day.get("title"), "my_day.title is missing")
+        weather = (my_day or {}).get("weather") if isinstance(my_day, dict) else None
+        if weather is not None:
+            need(weather.get("place"), "my_day.weather.place is missing")
+            for key, low, high in (("lat", -90, 90), ("lon", -180, 180)):
+                v = weather.get(key)
+                ok = isinstance(v, (int, float)) and low <= v <= high
+                need(ok, f"my_day.weather.{key} must be a number from {low} to {high}")
+                # The repo is public: the town center only, never precise coordinates.
+                need(not ok or abs(v * 100 - round(v * 100)) < 1e-6,
+                     f"my_day.weather.{key} must have at most 2 decimals (the repo is public)")
+            for key in ("timeout_seconds", "total_seconds"):
+                v = weather.get(key)
+                need(isinstance(v, (int, float)) and 0 < v <= 30,
+                     f"my_day.weather.{key} must be a number of seconds from 1 to 30")
     return errors
 
 
@@ -463,6 +482,9 @@ def summary_page(paper, plan):
     out = ['<div class="pn-summary">',
            f'<p class="pn-edition">{_e(date.strftime("%A"))}, {date.day} {_e(date.strftime("%B %Y"))}'
            f' · {_e(plan["edition"])} · {plan["article_count"]} articles</p>']
+    if plan.get("my_day"):
+        # One line, outside the summary lists: trim_summary() and verify only read those.
+        out.append(f'<p class="pn-summary-myday">{_e(paper["my_day"]["title"])}: weather and homelab health</p>')
     groups = []
     if plan["lead"]:
         groups.append((plan["lead_section"], [plan["lead"]], True))
@@ -524,12 +546,166 @@ def glossary_page(paper, plan):
     return "".join(out)
 
 
+# --------------------------------------------------------------------------
+# My Day: the weather (National Weather Service)
+# --------------------------------------------------------------------------
+
+def nws_get(url, timeout):
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/geo+json"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.load(r)
+
+
+def _nws_temp(period):
+    """'45°F' from a forecast period: temperature is a number, or (newer) a QuantitativeValue."""
+    t, unit = period.get("temperature"), period.get("temperatureUnit", "F")
+    if isinstance(t, dict):
+        unit = "C" if "degC" in str(t.get("unitCode", "")) else "F"
+        t = t.get("value")
+    if not isinstance(t, (int, float)):
+        return None
+    if unit == "C":
+        t = t * 9 / 5 + 32
+    return f"{round(t)}°F"
+
+
+def _nws_pop(period):
+    v = period.get("probabilityOfPrecipitation")
+    v = v.get("value") if isinstance(v, dict) else v
+    return f"{round(v)}%" if isinstance(v, (int, float)) else None
+
+
+def _sentence(text):
+    """NWS writes 'Areas Of Fog then Mostly Sunny'; the paper prints 'Areas of fog then mostly sunny'."""
+    text = (text or "").strip()
+    return text[:1].upper() + text[1:].lower()
+
+
+def weather_lines(periods, today):
+    """(label, text) for today, tonight and tomorrow, chosen by date and time, not by position:
+    at 04:30 the first period can be a short 'Overnight' that ends at 06:00."""
+    def start(p):
+        return dt.datetime.fromisoformat(p["startTime"])
+
+    def find(day, daytime):
+        for p in periods:
+            s = start(p)
+            if s.date() == day and bool(p.get("isDaytime")) == daytime and (daytime or s.hour >= 12):
+                return p
+        return None
+
+    def part(word, p):
+        bits = []
+        if _nws_temp(p):
+            bits.append(f"{word} {_nws_temp(p)}.")
+        if p.get("shortForecast"):
+            bits.append(f"{_sentence(p['shortForecast'])}.")
+        if _nws_pop(p):
+            bits.append(f"Rain or snow {_nws_pop(p)}.")
+        return " ".join(bits)
+
+    tomorrow = today + dt.timedelta(days=1)
+    day, night, next_day, next_night = find(today, True), find(today, False), find(tomorrow, True), find(tomorrow, False)
+    lines = []
+    if day:
+        lines.append(("Today", part("High", day)))
+    if night:
+        lines.append(("Tonight", part("Low", night)))
+    if next_day:
+        # One line for tomorrow: "High 46°F, low 25°F. Mostly sunny. Rain or snow 0%."
+        hi, lo = _nws_temp(next_day), _nws_temp(next_night) if next_night else None
+        temps = ", ".join(x for x in (hi and f"high {hi}", lo and f"low {lo}") if x)
+        bits = [temps[:1].upper() + temps[1:] + "."] if temps else []
+        if next_day.get("shortForecast"):
+            bits.append(f"{_sentence(next_day['shortForecast'])}.")
+        if _nws_pop(next_day):
+            bits.append(f"Rain or snow {_nws_pop(next_day)}.")
+        lines.append((tomorrow.strftime("%A"), " ".join(bits)))
+    if not lines:
+        raise ValueError(f"no forecast periods for {today.isoformat()} or the day after")
+    return lines
+
+
+def _fetch_weather(cfg, today, get):
+    lat, lon = f"{float(cfg['lat']):.2f}", f"{float(cfg['lon']):.2f}"
+    timeout = float(cfg.get("timeout_seconds", 5))
+    point = get(f"{NWS_API}/points/{lat},{lon}", timeout)
+    url = point["properties"]["forecast"]
+    if not str(url).startswith(NWS_API + "/"):
+        raise ValueError(f"unexpected forecast URL: {url!r}")
+    forecast = get(f"{url}?units=us", timeout)
+    lines = weather_lines(forecast["properties"]["periods"], today)
+    try:
+        alerts = get(f"{NWS_API}/alerts/active?point={lat},{lon}", timeout)
+        heads = []
+        for f in alerts.get("features", []):
+            props = f.get("properties", {})
+            h = (props.get("headline") or props.get("event") or "").strip()
+            if h and h not in heads:
+                heads.append(h)
+    except Exception as e:  # noqa: BLE001 - alerts are optional; the forecast still prints
+        log(f"WARNING: weather alerts unavailable: {e}")
+        heads = None
+    return {"lines": lines, "alerts": heads}
+
+
+def fetch_weather(paper, today, get=nws_get):
+    """The weather for My Day, or (None, reason). Never raises and never waits longer than
+    my_day.weather.total_seconds: the weather must not stop or delay the paper."""
+    cfg = (paper.get("my_day") or {}).get("weather")
+    if not cfg:
+        return None, "not configured"
+    result = {}
+
+    def work():
+        try:
+            result["weather"] = _fetch_weather(cfg, today, get)
+        except Exception as e:  # noqa: BLE001 - any failure means "unavailable"
+            result["error"] = f"{type(e).__name__}: {e}"
+
+    t = threading.Thread(target=work, daemon=True)
+    t.start()
+    t.join(float(cfg.get("total_seconds", 10)))
+    if t.is_alive():
+        return None, f"no answer within {cfg.get('total_seconds', 10)} s"
+    if "error" in result:
+        return None, result["error"]
+    return result["weather"], None
+
+
+def my_day_page(paper, weather):
+    """My Day: the weather, kept short. The banner above it carries the title, so there's no <h1>;
+    and none of the article or summary classes, so the front-page checks don't count it."""
+    cfg = paper["my_day"].get("weather") or {}
+    out = ['<div class="pn-myday">']
+    if cfg:
+        out.append(f'<h2 class="pn-myday-head">Weather · {_e(cfg.get("place", ""))}</h2>')
+        if weather is None:
+            out.append('<p class="pn-myday-note">Weather unavailable this morning.</p>')
+        else:
+            for label, text in weather["lines"]:
+                out.append(f'<p class="pn-myday-line"><span class="pn-myday-label">{_e(label)}:</span> {_e(text)}</p>')
+            if weather["alerts"] is None:
+                out.append('<p class="pn-myday-note">Weather alerts unavailable.</p>')
+            elif not weather["alerts"]:
+                out.append('<p class="pn-myday-line">No active alerts.</p>')
+            for h in weather["alerts"] or []:
+                out.append(f'<p class="pn-myday-alert">{_e(h)}</p>')
+    out.append("</div>")
+    return "".join(out)
+
+
 def recipe_plan(paper, plan):
     """What the Calibre recipe needs, in reading order."""
     page = "https://pocket-news.invalid/"
     sections = [{"name": paper.get("summary_title", "Today"), "single": True, "articles": [
         {"title": paper.get("summary_title", "Today"), "url": page + "summary", "kind": "page",
          "content": summary_page(paper, plan), "description": ""}]}]
+    if plan.get("my_day"):
+        title = paper["my_day"]["title"]
+        sections.append({"name": title, "single": True, "articles": [
+            {"title": title, "url": page + "my-day", "kind": "page",
+             "content": plan["my_day"], "description": ""}]})
     if plan["lead"]:
         sections.append({"name": plan["lead_section"], "single": True,
                          "articles": [dict(plan["lead"], kind="article")]})
@@ -1306,6 +1482,19 @@ def verify_layout(book):
             if order.index(marks[0]) > order.index(sources[0]):
                 problems.append(f"{p}: the end mark comes after the source line")
     lines.append(f"Decks:    {decks}")
+
+    # My Day, when the paper has one: right after the summary, with no article markup.
+    for i, (_, p) in enumerate(linear):
+        root = book.xml(p)
+        if not root.xpath('//x:div[@class="pn-myday"]', namespaces=NS):
+            continue
+        if i != 1:
+            problems.append(f"My Day is page {i + 1} of the reading order, not page 2 (right after the summary)")
+        text = "".join(root.itertext())
+        weather = ("unavailable" if "Weather unavailable" in text
+                   else "shown" if root.xpath('//x:p[@class="pn-myday-line"]', namespaces=NS) else "not configured")
+        lines.append(f"My Day:   page {i + 1}, weather {weather}")
+        break
     return problems, lines
 
 
@@ -1679,11 +1868,24 @@ def cmd_build(args):
                     raise value
                 return value
 
+            # My Day is made once, before the passes. Weather trouble is a line on the page
+            # and a warning here, never a failure (ADR 0010: the paper always publishes).
+            my_day = None
+            if paper.get("my_day"):
+                weather, reason = fetch_weather(paper, date)
+                if reason:
+                    log(f"WARNING: weather unavailable this morning: {reason}")
+                else:
+                    alerts = "unavailable" if weather["alerts"] is None else len(weather["alerts"])
+                    log(f"weather: {len(weather['lines'])} forecast line(s), alerts: {alerts}")
+                my_day = my_day_page(paper, weather)
+
             # An article that can't be downloaded is replaced, and Politics rebalanced,
             # by choosing again without it and running Calibre again (up to 3 passes).
             exclude = set()
             for attempt in range(1, 4):
                 plan = make_plan(paper, date, issue, fetch=cached_fetch, exclude=frozenset(exclude))
+                plan["my_day"] = my_day
                 if plan["article_count"] == 0:
                     raise RuntimeError("no articles at all; nothing to publish")
                 out = run_calibre(paper, plan, date, issue, title, work)

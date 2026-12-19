@@ -459,6 +459,18 @@ def rebalance(paper, plan):
 
 
 def issue_title(paper, date):
+    """ISO date and weekday ("2026-12-19 Saturday"). The X4's file list shows only the first
+    few words of a name, and with OPDS "Filename: Title - Author" CrossInk saves the issue as
+    "2026-12-19 Saturday - Pocket News.epub": the newest is easy to spot, and names sort by date.
+    The author, publisher and series stay paper["name"]."""
+    return f"{date.isoformat()} {date.strftime('%A')}"
+
+
+def legacy_issue_title(paper, date):
+    """The title issues had before 19 Dec 2026 ("Pocket News — Saturday, 19 December 2026").
+    Only for the switch-over week: a --force rebuild of a day whose issue still has the old
+    title must replace it, not add a second issue. Remove once the old-style issues have aged
+    out of the library (keep_issues: about 26 Dec 2026)."""
     return f"{paper['name']} — {date.strftime('%A')}, {date.day} {date.strftime('%B %Y')}"
 
 
@@ -488,9 +500,6 @@ def summary_page(paper, plan):
     out = ['<div class="pn-summary">',
            f'<p class="pn-edition">{_e(date.strftime("%A"))}, {date.day} {_e(date.strftime("%B %Y"))}'
            f' · {_e(plan["edition"])} · {plan["article_count"]} articles</p>']
-    if plan.get("my_day"):
-        # One line, outside the summary lists: trim_summary() and verify only read those.
-        out.append(f'<p class="pn-summary-myday">{_e(paper["my_day"]["title"])}: weather and homelab health</p>')
     groups = []
     if plan["lead"]:
         groups.append((plan["lead_section"], [plan["lead"]], True))
@@ -1173,6 +1182,40 @@ def convert_image(data, min_side=MIN_IMAGE_SIDE):
     return save_jpeg(img), img.size
 
 
+def remove_pages(book, paths):
+    """Take pages out of the book entirely: spine, manifest, zip, NCX entries and guide. A link
+    to a removed page from a page that stays is unwrapped (its text kept). Returns the count."""
+    paths = {p for p in paths if p in book.files}
+    for ref, p in book.spine_paths():
+        if p in paths:
+            book.spine.remove(ref)
+    for p in paths:
+        book.remove_file(p)
+    if book.ncx is not None:
+        for nav in list(book.ncx.iter(f"{{{NS['ncx']}}}navPoint")):
+            content = nav.find("ncx:content", NS)
+            if content is not None and book.full(content.get("src", "").split("#")[0]) in paths:
+                nav.getparent().remove(nav)
+        for i, nav in enumerate(book.ncx.iter(f"{{{NS['ncx']}}}navPoint"), start=1):
+            nav.set("playOrder", str(i))
+    guide = book.opf.find("opf:guide", NS)
+    if guide is not None:
+        for ref in list(guide):
+            if book.full(ref.get("href", "").split("#")[0]) in paths:
+                guide.remove(ref)
+    for _, page in book.spine_paths():
+        root = book.xml(page)
+        links = [a for a in root.xpath("//x:a[@href]", namespaces=NS)
+                 if not a.get("href").startswith(("http://", "https://", "#"))
+                 and posixpath.normpath(posixpath.join(posixpath.dirname(page),
+                                        urllib.parse.unquote(a.get("href").split("#")[0]))) in paths]
+        for a in links:
+            a.attrib.pop("href")
+        if links:
+            book.put_xml(page, root)
+    return len(paths)
+
+
 def cover_pages(book):
     """The pages the guide names as cover or title page (Calibre's titlepage.xhtml)."""
     return {book.full(r.get("href", "").split("#")[0])
@@ -1295,7 +1338,7 @@ def postprocess_epub(path, banners, single_sections, max_images, final_plan=None
     book = Epub(path)
     etree = book.etree
     report = {"images_kept": 0, "images_dropped_small": 0, "images_dropped_extra": 0,
-              "images_dropped_unreadable": 0, "fonts_removed": 0, "pages_moved": 0}
+              "images_dropped_unreadable": 0, "fonts_removed": 0, "pages_removed": 0}
 
     # 1. Fonts: none in the book, and no @font-face rules.
     for it in book.items():
@@ -1474,27 +1517,27 @@ def postprocess_epub(path, banners, single_sections, max_images, final_plan=None
         for i, nav in enumerate(book.ncx.iter(f"{{{NS['ncx']}}}navPoint"), start=1):
             nav.set("playOrder", str(i))
 
-        # Calibre's master index, the parked menus and its title page go to the end, out of
-        # the reading flow. The title page draws the cover as SVG, which the X4 can't show;
-        # the cover itself stays in the OPF metadata and the guide for the sleep screen.
+        # Calibre's master index, the one-entry menus and its title page leave the book. CrossInk
+        # ignores linear="no" and showed them after the glossary (19 Dec), so the paper ends with
+        # the glossary. The title page draws the cover as SVG, which the X4 can't show; the cover
+        # image stays in the OPF metadata (<meta name="cover">), which CrossInk reads first.
         toc_targets = {book.full(c.get("src").split("#")[0])
                        for c in book.ncx.iter(f"{{{NS['ncx']}}}content")}
         title_pages = cover_pages(book)
         refs = book.spine_paths()
         first_toc = next((i for i, (_, p) in enumerate(refs) if p in toc_targets), 0)
-        park = [r for r, p in refs[:first_toc] if p not in cover_paths and p not in title_pages]
-        park += [r for r, p in refs if p in menus_to_park]
-        park += [r for r, p in refs if p in title_pages]
-        for ref in park:
-            book.spine.remove(ref)
-            ref.set("linear", "no")
-            book.spine.append(ref)
-            report["pages_moved"] += 1
+        drop = [p for _, p in refs[:first_toc] if p not in cover_paths and p not in title_pages]
+        drop += [p for _, p in refs if p in menus_to_park or p in title_pages]
+        report["pages_removed"] = remove_pages(book, set(drop))
         guide = book.opf.find("opf:guide", NS)
         if guide is not None:
             for ref in list(guide):
-                if ref.get("type") in ("toc", "masthead"):
+                # Also any reference to a file that isn't in the book (Calibre's masthead image).
+                if (ref.get("type") in ("toc", "masthead")
+                        or book.full(ref.get("href", "").split("#")[0]) not in book.files):
                     guide.remove(ref)
+            if len(guide) == 0:      # OPF 2.0 wants at least one reference in a guide
+                book.opf.remove(guide)
 
     book.save(path)
     return report
@@ -1556,21 +1599,29 @@ def first_paragraph(paragraphs):
 
 
 def verify_layout(book):
-    """The summary, the title page, the decks and the end marks (formatting round 1)."""
+    """The summary, the end of the book, the decks and the end marks (formatting round 1)."""
     problems, lines = [], []
     linear = [(ref, p) for ref, p in book.spine_paths() if ref.get("linear", "yes") != "no"]
 
-    # The cover stays in the metadata and the guide; Calibre's title page leaves the reading order.
+    # The cover stays in the metadata (the X4's sleep screen); Calibre's title page, master index
+    # and one-entry menus are out of the book, because CrossInk shows linear="no" pages anyway.
     cover_meta = book.opf.find(".//opf:meta[@name='cover']", NS)
     cover_item = book.item_by_id(cover_meta.get("content")) if cover_meta is not None else None
     if cover_item is None or book.full(cover_item.get("href")) not in book.files:
         problems.append("no cover image in the OPF metadata")
-    title_pages = cover_pages(book)
-    if not title_pages:
-        problems.append("no cover in the OPF guide")
-    for _, p in linear:
-        if p in title_pages:
-            problems.append(f"the title page is in the reading order: {p}")
+    hidden = [p for ref, p in book.spine_paths() if ref.get("linear", "yes") == "no"]
+    if hidden:
+        problems.append(f"{len(hidden)} page(s) with linear=\"no\" (the X4 shows them): "
+                        + ", ".join(posixpath.basename(p) for p in hidden[:3]))
+    if any(posixpath.basename(p) == "titlepage.xhtml" for p in book.files):
+        problems.append("Calibre's title page is still in the book")
+    for ref in book.opf.findall(".//opf:guide/opf:reference", NS):
+        if book.full(ref.get("href", "").split("#")[0]) not in book.files:
+            problems.append(f"the guide's {ref.get('type')} reference points at a missing file: {ref.get('href')}")
+    last = book.xml(linear[-1][1]) if linear else None
+    # div.pn-glossary has no CSS rule, so Calibre renames it; the outlet headings keep theirs.
+    if last is None or not last.xpath('//x:h2[@class="pn-glossary-outlet"]', namespaces=NS):
+        problems.append("the last page in the reading order isn't the glossary")
 
     # The summary is the first page read: no <h1>, no links, no ratings, one description at most.
     first = book.xml(linear[0][1]) if linear else None
@@ -2031,7 +2082,9 @@ def cmd_build(args):
 
         state = read_state()
         existing = library_issues(paper["name"]) if args.library else []
-        same_day = [b for b in existing if b.get("title") == title]
+        # The same date only, in either title format (legacy_issue_title: switch-over week).
+        same_day = [b for b in existing
+                    if b.get("title") in (title, legacy_issue_title(paper, date))]
         if same_day and not args.force:
             log(f"{title} is already in the library; use --force to rebuild it")
             return 0

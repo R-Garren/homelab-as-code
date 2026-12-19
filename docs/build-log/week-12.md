@@ -1,6 +1,6 @@
 # Week 12: Pocket News, a daily newspaper for the e-reader
 
-**Date:** 17 Dec 2026 · **Status:** done: live on production since 17 Dec; the first unattended 04:30 build made issue No. 2 on 18 Dec, and the X4 downloaded it. On the X4, the sleep-screen cover works and the source links wrap (formatting round 1, test EPUB 2); the order of the paper and the outlet lines are still unverified. **My Day** (weather and homelab health) is on branch `news-my-day`: tested on the VM and on the X4, not merged yet
+**Date:** 17 Dec 2026 · **Status:** done: live on production since 17 Dec; the first unattended 04:30 build made issue No. 2 on 18 Dec, and the X4 downloaded it. On the X4, the sleep-screen cover works and the source links wrap (formatting round 1, test EPUB 2); the order of the paper and the outlet lines are still unverified. **My Day** (weather and homelab health) is on production since 18 Dec (PR #10); issue No. 3 on 19 Dec showed it on the X4 with nine OK lines
 
 ## Goal
 
@@ -137,6 +137,33 @@ A short page right after Today's Reading, with a "MY DAY" banner: the local weat
 - **Test EPUB myday-2** (the status folder mounted read-only): 29 articles (five article pages failed across the three passes; outlets unverified), Politics 3/3/3, My Day page 2 with the weather and 8 status lines, 2 CHECKs, both real: a pending reboot (dbus, libc6, linux-base, linux-image) and a WireGuard peer that isn't in the inventory (open items). `verify` passed. **On the X4 (as I reported it):** "It looks good on the X4."
 - **Read-only check:** the test VM's four stacks track `refs/heads/main` (Open items, test VM cleanup).
 
+### Issue No. 3: the first unattended issue with My Day (19 Dec, morning)
+
+The first real paper with formatting round 1 and My Day. Read-only checks on production over SSH (one call), then my X4 report.
+
+- **Reboot:** none this morning (`uptime -s` 2026-12-11 04:02:17); `status.json` shows no reboot pending, so none was due.
+- **Status job:** the timer's first scheduled run started 04:20:08 and ended 04:20:10, `Result=success`, exit 0. Journal: `status.json written: 9 of 9 checks`. Next run Sun 20 Dec 04:20.
+- **`status.json`:** no section has an `error`, and no value would show CHECK: 6 of 6 containers running with 0 restarts; 0 updates pending, no reboot pending; `/` 6.6 % used; the 02:30 backup `ok`, 4 of 4 archives; 0 failed units; Pi-hole 72,217 queries, 36.0 % blocked; WireGuard `unknown_peers: 0`; certificate 369 days (to 2027-12-23).
+- **The 04:30 run:** weather `3 forecast line(s), alerts: 0`; `homelab status from 2026-12-19T04:20:08-05:00: all OK`. Three article pages failed: on pass 1 an NPR Planet Money article and a Kotaku article, on pass 2 another Kotaku article; replacements were chosen each time. Nothing was trimmed (`articles_trimmed: 0`, no `balance:` line), and the log has no `VERIFY`, `X4-SAFETY` or `repair:` line. `My Day: page 2, weather shown, homelab shown, 0 CHECK`. `done: Pocket News — Saturday, 19 December 2026, 30 articles, 0 failed feed(s), 13 skipped`, exit 0. At 05:00: "today's paper is already in the library; no retry needed".
+- **Library:** `calibredb list` shows id 4, "Pocket News — Saturday, 19 December 2026", series_index 3.0, added 04:30:50, next to ids 1 and 3. No. 2 is now id 3 (added 18 Dec 11:37; it was id 2 that morning), so it was added again after the morning build; why is unverified.
+- **On the X4 (as I reported it):** My Day showed the weather, which looked good, and all nine homelab lines said OK. "This page looks good."
+- **What looked wrong on the X4 (as I reported it):**
+  1. Today's Reading has an extra "My Day: …" line that should go.
+  2. After the glossary come a few mostly blank pages with footnote-like text. The paper should end with the last page of the glossary.
+  3. The biggest one: the file name. The X4 shows only the first few words of a name, and every issue starts with "Pocket News - Pocket News", so the newest can't be told apart.
+- **Unverified:** the rest of the paper (front page, sections, decks, end marks, source links, images, the sleep-screen cover); I made no separate notes on it.
+
+### Fixes after No. 3 (19 Dec, branch `news-week13-checks`)
+
+The three problems from my X4 report, one commit each.
+
+- **a) The title is the date:** `2026-12-19 Saturday`; author, publisher and series stay "Pocket News". CrossInk builds the download name itself as `title + " - " + author` (read in `uxjulia/CrossInk`'s source), so with the X4's OPDS Filename on "Title - Author" an issue saves as `2026-12-19 Saturday - Pocket News.epub`. CrossInk 1.4.0.1 has no "use server filename" option. A `--force` rebuild also matches the same day's old-style title, so the switch-over day keeps its number (tested locally: No. 3 stays No. 3).
+- **b) No "My Day: …" line** on Today's Reading; My Day keeps its banner and chapter.
+- **c) The paper ends with the glossary.** The pages after it were Calibre's master index, the one-entry menus (Today's Reading, My Day, Lead Story, Glossary) and its SVG title page, parked with `linear="no"`; CrossInk's source never reads `linear`, so it showed them. They're now removed from the book, along with guide references to missing files (Calibre's masthead). The cover stays in `<meta name="cover">`. `verify` warns if the last page isn't the glossary or any page has `linear="no"`.
+- **Testing:** locally on a copy of No. 3 (6 pages removed, `verify` clean) and one test build on the VM (throwaway image, `--no-library --out`, status folder read-only, the `news` stack untouched): 30 articles, `pages_removed: 6`, `verify` passed. Weather timed out from the VM and the VM's `status.json` was 25.5 h old, so My Day printed both "unavailable" lines.
+- **On the X4, the test EPUB (as I reported it):** all three look good: Today's Reading without the My Day line, the paper ending at the glossary, and the sleep-screen cover.
+- **Unverified until after the merge:** the file name, on an OPDS download with "Title - Author".
+
 ## Checks
 
 - [x] `ansible-lint` (production profile): 0 failures, 0 warnings
@@ -159,7 +186,7 @@ A short page right after Today's Reading, with a "MY DAY" banner: the local weat
 - [x] My Day: `build.py check`, the local tests and `ansible-lint` (production, 79 files) pass; `verify` passes on both test EPUBs with My Day on page 2
 - [x] `homelab_status` on the test VM: `changed=8`, then `changed=0`; timer at 04:20; `status.json` with all nine sections
 - [x] On the X4 (mine): My Day with the weather (myday-1) and with the homelab's health (myday-2)
-- [ ] My Day on production: after the merge and a later `site.yml` (unverified)
+- [x] My Day on production: issue No. 3 (19 Dec), on page 2 with the weather and nine OK lines, checked on the X4 (mine)
 
 ## What broke and how I fixed it
 
@@ -187,7 +214,9 @@ A short page right after Today's Reading, with a "MY DAY" banner: the local weat
 - **The cover keeps a lead headline that failed:** the cover is drawn before downloading, so if the lead story fails on the last pass, the cover still shows its headline. Not fixed yet.
 - **The Hill:** one article page failed on pass 1 of the first production build, and the replacement worked. Watch it alongside Kotaku (whose pages refuse Calibre; it didn't fail that night). On 18 Dec Kotaku failed from the test VM with `main`'s image as well (cause unverified, possibly rate limiting after repeated test runs), and worked on prod at 04:30.
 - **A Kotaku replacement** for Play: to be proposed and approved.
-- **Download file name:** it comes from calibre-server (`Pocket News — Thursday, 17 Dec - Pocket News_1.epub`), not `Pocket-News-YYYY-MM-DD.epub`, which is the name the build gives it.
+- ~~**Download file name**~~ **fixed 19 Dec on `news-week13-checks`, after the merge unverified:** CrossInk builds the name itself from the OPDS title and author, so the issue title is now `2026-12-19 Saturday` and the X4's OPDS Filename setting becomes "Title - Author": `2026-12-19 Saturday - Pocket News.epub`. Checked after the merge, on an OPDS download.
+- ~~**The sleep-screen cover without the title page**~~ **checked 19 Dec** on the X4 with the test EPUB: the cover still shows on the sleep screen (from `<meta name="cover">` alone).
+- **Remove `legacy_issue_title()`** from `build.py` once the old-style issues (`Pocket News — …`) have aged out of the library (`keep_issues: 7`, about 26 Dec). It lets a `--force` rebuild during the switch-over week replace a same-day issue that still has the old title.
 - **Portainer socket gap:** now seen on production as well as the VM, the strongest case yet for fixing it (mount `/var/run`, or restart Portainer after a Docker upgrade). It touches roles, so it gets its own change.
 - **`portainer_stacks` can't run in `--check`** (found 18 Dec, on `news-my-day`): the admin check uses `uri`, which is skipped in check mode, so the next task's `when` fails. This blocks a dry run against prod. Not fixed on that branch.
 - **Portainer 2.45.6:** a patch release on the 2.45 LTS line. Calendar upkeep, on its own day: test VM first, after reading the upstream changes.

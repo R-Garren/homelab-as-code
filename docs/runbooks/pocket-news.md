@@ -45,14 +45,14 @@ docker cp news:/tmp/pocket-news/Pocket-News-$(date +%F).epub .
 docker exec news python3 /app/build.py verify /tmp/pocket-news/Pocket-News-$(date +%F).epub
 ```
 
-A build takes a few minutes. Its log ends with `done: Pocket News — …, N articles, N failed feed(s), N skipped`. `verify` prints the title, series and issue number, the table of contents, the Politics counts, the summary's entries, the decks and one line per image (`baseline, 1 component(s), 480x320`).
+A build takes a few minutes. Its log ends with `done: 2026-12-19 Saturday, N articles, N failed feed(s), N skipped`. `verify` prints the title, series and issue number, the table of contents, the Politics counts, the summary's entries, the decks and one line per image (`baseline, 1 component(s), 480x320`).
 
 **The paper always publishes** (ADR 0010). `verify` has two groups:
 
 | Group | Checks | When one fails |
 | --- | --- | --- |
 | X4-safety | A readable EPUB (mimetype first and stored, every manifest file present, spine items in the manifest, well-formed pages); every image a baseline, grayscale JPEG no larger than 480×800; no font files, fonts in the manifest or `@font-face` | The build repairs it (drops the bad image with its `<img>`, removes the font or the rule), verifies again, and stops only if a problem survives: `VERIFY FAILED after repair`. `verify` exits 1 |
-| Content | Skip patterns (opinion, sponsored) in the book; Politics balance; the front page against the book (entries and count); the glossary counts; empty sections; the title page out of the reading order and the cover in the metadata and guide; the front page's layout (no `<h1>`, links or ratings, one description); the section name not repeated; source links (href equals the text without spaces); one deck at most, never repeating the first paragraph; one `###` end mark before the source line; My Day is page 2, and present when `paper.yaml` has `my_day` | A `VERIFY WARNING` line in the log; the paper still goes to the library. `verify` prints `WARN` and exits 0 |
+| Content | Skip patterns (opinion, sponsored) in the book; Politics balance; the front page against the book (entries and count); the glossary counts; empty sections; the cover image in the OPF metadata; the book ends with the glossary, with no `linear="no"` page, no Calibre title page and no guide reference to a missing file; the front page's layout (no `<h1>`, links or ratings, one description); the section name not repeated; source links (href equals the text without spaces); one deck at most, never repeating the first paragraph; one `###` end mark before the source line; My Day is page 2, and present when `paper.yaml` has `my_day` | A `VERIFY WARNING` line in the log; the paper still goes to the library. `verify` prints `WARN` and exits 0 |
 
 ### Reading the build log
 
@@ -101,13 +101,17 @@ The name itself comes from Pi-hole (`news.home.arpa` in `FTLCONF_dns_hosts`, `st
 
 ## Read it on the X4
 
-1. **Settings → System → OPDS Servers → add a server.** Name `Pocket News`, URL `http://news.home.arpa/opds`, no username or password. If the X4 won't resolve the name, it isn't using Pi-hole for DNS; check that it got its address from Pi-hole's DHCP.
+1. **Settings → System → OPDS Servers → add a server.** Name `Pocket News`, URL `http://news.home.arpa/opds`, no username or password, **Filename: Title - Author**. If the X4 won't resolve the name, it isn't using Pi-hole for DNS; check that it got its address from Pi-hole's DHCP.
+   - **Why "Title - Author":** the issue's title is its date and weekday (`2026-12-19 Saturday`), so CrossInk saves it as `2026-12-19 Saturday - Pocket News.epub`. The X4's file list shows only the first few words of a name, and these sort by date. With "Author - Title" every issue starts "Pocket News - …" and they look the same.
+   - **How CrossInk builds the name** (read in `uxjulia/CrossInk`'s source, 19 Dec 2026): `title + " - " + author`, then it trims spaces and dots at the ends, replaces `/ \ : * ? " < > |` with `_`, drops control characters, cuts at 150 bytes and adds `.epub`. The title has none of those characters, so nothing is replaced. The build's own `Pocket-News-YYYY-MM-DD.epub` and calibre-server's download name aren't used.
+   - **"Use server filename":** not present in CrossInk 1.4.0.1 (its OPDS settings show only Server Name, URL, Username, Password and Filename). If a later version adds it, keep it off: it would save calibre-server's name (`… - Pocket News_N.epub`) instead.
 2. **File Transfer → OPDS → Pocket News.** Open the newest issue (newest first under "By date", or under the `Pocket News` series) and download the EPUB.
-3. Open it. The cover is the front page and shows while the X4 sleeps (confirmed 18 Dec). Calibre's title page is out of the reading order, so the book opens on Today's Reading.
+3. Open it. The cover is the front page and shows while the X4 sleeps (confirmed 18 Dec; since 19 Dec the title page is removed, and the cover comes only from the OPF metadata, `<meta name="cover">`, which CrossInk reads first). The book opens on Today's Reading and ends with the glossary.
+   - **No hidden pages:** CrossInk ignores `linear="no"` and shows such pages in spine order, so Calibre's title page, master index and one-entry section menus are removed from the book (spine, manifest, NCX and guide), not parked at the end.
 
 What the paper looks like on the X4, and why:
 
-- **Today's Reading:** one line per article (headline and outlet), the lead story with its description, and one bold line for My Day. The chapter menu is the way to jump; there are no links.
+- **Today's Reading:** one line per article (headline and outlet), the lead story with its description. The chapter menu is the way to jump; there are no links.
 - **My Day:** the weather and the homelab's health, about a page (below).
 - **Each article:** headline, an italic deck (the feed's description, left out when it repeats the first paragraph), the byline, the text, `###`, then the source.
 - **`###` and no symbols:** the paper embeds no fonts, and CrossInk's built-in reading fonts (Bitter, Lexend Deca) have no ■ or ∎. Check any new symbol against them first.
@@ -115,7 +119,7 @@ What the paper looks like on the X4, and why:
 
 ## My Day
 
-A short page right after Today's Reading, with its own banner: **the weather** for Kingston, TN, and **the homelab's health**. Both are set in the `my_day` block of `paper.yaml`; taking the block out prints the paper without the page (and without its line on Today's Reading).
+A short page right after Today's Reading, with its own banner: **the weather** for Kingston, TN, and **the homelab's health**. Both are set in the `my_day` block of `paper.yaml`; taking the block out prints the paper without the page. Today's Reading doesn't mention it: My Day has its own banner and chapter (its one-line pointer was removed on 19 Dec).
 
 ### Weather
 
@@ -164,7 +168,7 @@ Write it again now: `sudo systemctl start homelab-status.service`.
 ### Changing My Day's look
 
 - **Every class needs its own CSS rule, and no two rules may come out identical.** Calibre renames a class with no rule, and it also **merges classes whose final styles are the same**: on 18 Dec `div.pn-myday { margin: 0 }` came out as `div.pn-summary`, and `verify` lost track of the page. Make each new rule differ from every other one (by element, too).
-- My Day must stay free of the article and summary classes (`pn-headline`, `pn-source*`, `pn-edition`, `pn-summary-list`, `pn-byline`), or the front-page checks will count it. Its line on Today's Reading (`p.pn-summary-myday`) stays outside the summary lists for the same reason.
+- My Day must stay free of the article and summary classes (`pn-headline`, `pn-source*`, `pn-edition`, `pn-summary-list`, `pn-byline`), or the front-page checks will count it.
 - Symbols: `°` and `·` passed the font check against CrossInk's Bitter and Lexend Deca; arrows (`→ ↑ ↓`) are missing from Lexend Deca. Status words are plain OK and CHECK.
 
 ### Rolling it out to production

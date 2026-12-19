@@ -153,6 +153,17 @@ The first real paper with formatting round 1 and My Day. Read-only checks on pro
   3. The biggest one: the file name. The X4 shows only the first few words of a name, and every issue starts with "Pocket News - Pocket News", so the newest can't be told apart.
 - **Unverified:** the rest of the paper (front page, sections, decks, end marks, source links, images, the sleep-screen cover); I made no separate notes on it.
 
+### Fixes after No. 3 (19 Dec, branch `news-week13-checks`)
+
+The three problems from my X4 report, one commit each.
+
+- **a) The title is the date:** `2026-12-19 Saturday`; author, publisher and series stay "Pocket News". CrossInk builds the download name itself as `title + " - " + author` (read in `uxjulia/CrossInk`'s source), so with the X4's OPDS Filename on "Title - Author" an issue saves as `2026-12-19 Saturday - Pocket News.epub`. CrossInk 1.4.0.1 has no "use server filename" option. A `--force` rebuild also matches the same day's old-style title, so the switch-over day keeps its number (tested locally: No. 3 stays No. 3).
+- **b) No "My Day: …" line** on Today's Reading; My Day keeps its banner and chapter.
+- **c) The paper ends with the glossary.** The pages after it were Calibre's master index, the one-entry menus (Today's Reading, My Day, Lead Story, Glossary) and its SVG title page, parked with `linear="no"`; CrossInk's source never reads `linear`, so it showed them. They're now removed from the book, along with guide references to missing files (Calibre's masthead). The cover stays in `<meta name="cover">`. `verify` warns if the last page isn't the glossary or any page has `linear="no"`.
+- **Testing:** locally on a copy of No. 3 (6 pages removed, `verify` clean) and one test build on the VM (throwaway image, `--no-library --out`, status folder read-only, the `news` stack untouched): 30 articles, `pages_removed: 6`, `verify` passed. Weather timed out from the VM and the VM's `status.json` was 25.5 h old, so My Day printed both "unavailable" lines.
+- **On the X4, the test EPUB (as I reported it):** all three look good: Today's Reading without the My Day line, the paper ending at the glossary, and the sleep-screen cover.
+- **Unverified until after the merge:** the file name, on an OPDS download with "Title - Author".
+
 ## Checks
 
 - [x] `ansible-lint` (production profile): 0 failures, 0 warnings
@@ -204,7 +215,7 @@ The first real paper with formatting round 1 and My Day. Read-only checks on pro
 - **The Hill:** one article page failed on pass 1 of the first production build, and the replacement worked. Watch it alongside Kotaku (whose pages refuse Calibre; it didn't fail that night). On 18 Dec Kotaku failed from the test VM with `main`'s image as well (cause unverified, possibly rate limiting after repeated test runs), and worked on prod at 04:30.
 - **A Kotaku replacement** for Play: to be proposed and approved.
 - ~~**Download file name**~~ **fixed 19 Dec on `news-week13-checks`, after the merge unverified:** CrossInk builds the name itself from the OPDS title and author, so the issue title is now `2026-12-19 Saturday` and the X4's OPDS Filename setting becomes "Title - Author": `2026-12-19 Saturday - Pocket News.epub`. Checked after the merge, on an OPDS download.
-- **The sleep-screen cover without the title page** (`news-week13-checks`, 19 Dec): Calibre's title page, master index and one-entry menus are now removed from the book instead of parked after the glossary, and the guide's `cover` reference went with the title page. The cover stays in `<meta name="cover">`, which CrossInk's source reads first (the guide is only its fallback). On the X4: unverified until I check it.
+- ~~**The sleep-screen cover without the title page**~~ **checked 19 Dec** on the X4 with the test EPUB: the cover still shows on the sleep screen (from `<meta name="cover">` alone).
 - **Remove `legacy_issue_title()`** from `build.py` once the old-style issues (`Pocket News — …`) have aged out of the library (`keep_issues: 7`, about 26 Dec). It lets a `--force` rebuild during the switch-over week replace a same-day issue that still has the old title.
 - **Portainer socket gap:** now seen on production as well as the VM, the strongest case yet for fixing it (mount `/var/run`, or restart Portainer after a Docker upgrade). It touches roles, so it gets its own change.
 - **`portainer_stacks` can't run in `--check`** (found 18 Dec, on `news-my-day`): the admin check uses `uri`, which is skipped in check mode, so the next task's `when` fails. This blocks a dry run against prod. Not fixed on that branch.

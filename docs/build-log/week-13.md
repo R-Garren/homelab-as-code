@@ -1,6 +1,6 @@
 # Week 13: finish Pocket News, then the server cleanup
 
-**Date:** 19 Dec 2026 · **Status:** in progress. The WireGuard revoke fix (A4) is tested on the test VM, on branch `fix-wireguard-revoke`; prod rollout not done yet
+**Date:** 19 Dec 2026 · **Status:** in progress. A4 done: the WireGuard revoke fix (PR #13) is tested on the test VM and on production since 19 Dec
 
 Part A finishes Pocket News (Week 12's open items); part B is the rest of the server cleanup, one change per day, test VM first. Pocket News' own Week 13 items so far (issue No. 3, the date-first title, the X4 on CrossInk 2.0.0) are recorded in the [Week 12 build log](week-12.md).
 
@@ -57,7 +57,13 @@ So the peers reach the tunnel inside the role, before any later role can fail, a
 - [WireGuard runbook](../runbooks/wireguard.md): "Revoke a phone" and "Add a phone" expect the Apply task; a new "Check that the live peers match the inventory"; `docker restart wireguard` as the fallback where the fix isn't deployed (the tunnel drops for a few seconds).
 - [Role README](../../roles/wireguard_host/README.md), [security baseline](../security-baseline.md) (the "revoked in one run" row says how it's enforced and records these tests; the known gap is closed), [ADR 0009](../adr/0009-wireguard-remote-access.md) (amended: a task with a live check, not a handler).
 
-### Still to do
+### Prod rollout (19 Dec, about 14:56)
 
-- **Prod rollout**, on 20 Dec or later (a day after PR #11 reached prod): `site.yml` by me. Expected: no WireGuard change, since prod's peers match its inventory. Then the live-peer check and My Day's `unknown_peers: 0`. Unverified until then.
-- Until it's on prod, a revoke there needs the live-peer check afterwards (or `docker restart wireguard`).
+PR #13 merged (`b9d09eb`). **My decision: a conscious exception to "one server change per day"**, since PR #11 had reached prod earlier the same day. Run by me; results as I reported them:
+
+- **Docker** 29.10.2 before and after, so no Portainer restart was needed.
+- **`site.yml`:** `ok=67 changed=0 unreachable=0 failed=0 skipped=7`. WireGuard: Template, Look up, Read and Compare all ok; Apply skipped, and the "--check would apply" report skipped. As expected, since prod's peers already matched its inventory.
+- **The live-peer check** ([runbook](../runbooks/wireguard.md#check-that-the-live-peers-match-the-inventory)) printed nothing: the live peers match the inventory.
+- **`status.json`** (generated 2026-12-19T04:20:08, the morning run, so from before the rollout): `{'peers': [{'name': 'phone', 'in_tunnel': True, 'last_handshake': None}], 'unknown_peers': 0}`. A status run after the rollout is unverified; the next is 20 Dec 04:20.
+
+~~**Still to do: the prod rollout**~~ **done 19 Dec** (above). A revoke on prod no longer needs a manual check afterwards, though the runbook's live-peer check stays the way to confirm one.

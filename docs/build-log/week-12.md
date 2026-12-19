@@ -1,6 +1,6 @@
 # Week 12: Pocket News, a daily newspaper for the e-reader
 
-**Date:** 17 Dec 2026 · **Status:** done: live on production since 17 Dec; the first unattended 04:30 build made issue No. 2 on 18 Dec, and the X4 downloaded it. On the X4, the sleep-screen cover works and the source links wrap (formatting round 1, test EPUB 2); the order of the paper and the outlet lines are still unverified. **My Day** (weather and homelab health) is on production since 18 Dec (PR #10); issue No. 3 on 19 Dec showed it on the X4 with nine OK lines
+**Date:** 17 Dec 2026 · **Status:** done: live on production since 17 Dec; the first unattended 04:30 build made issue No. 2 on 18 Dec, and the X4 downloaded it. On the X4, the sleep-screen cover works and the source links wrap (formatting round 1, test EPUB 2); the order of the paper and the outlet lines are still unverified. **My Day** (weather and homelab health) is on production since 18 Dec (PR #10); issue No. 3 on 19 Dec showed it on the X4 with nine OK lines. PR #11 (date-first title, no My Day line, the paper ends at the glossary) is on production since 19 Dec, and the X4 (now CrossInk 2.0.0) saves the issue as `2026-12-19 Saturday - Pocket News.epub`
 
 ## Goal
 
@@ -157,12 +157,29 @@ The first real paper with formatting round 1 and My Day. Read-only checks on pro
 
 The three problems from my X4 report, one commit each.
 
-- **a) The title is the date:** `2026-12-19 Saturday`; author, publisher and series stay "Pocket News". CrossInk builds the download name itself as `title + " - " + author` (read in `uxjulia/CrossInk`'s source), so with the X4's OPDS Filename on "Title - Author" an issue saves as `2026-12-19 Saturday - Pocket News.epub`. CrossInk 1.4.0.1 has no "use server filename" option. A `--force` rebuild also matches the same day's old-style title, so the switch-over day keeps its number (tested locally: No. 3 stays No. 3).
+- **a) The title is the date:** `2026-12-19 Saturday`; author, publisher and series stay "Pocket News". CrossInk builds the download name itself as `title + " - " + author` (read in `uxjulia/CrossInk`'s source), so with the X4's OPDS Filename on "Title - Author" an issue saves as `2026-12-19 Saturday - Pocket News.epub`. CrossInk 1.4.0.1 has no "use server filename" option (2.0.0 adds "Use Server Filename"; it stays OFF, below). A `--force` rebuild also matches the same day's old-style title, so the switch-over day keeps its number (tested locally: No. 3 stays No. 3).
 - **b) No "My Day: …" line** on Today's Reading; My Day keeps its banner and chapter.
 - **c) The paper ends with the glossary.** The pages after it were Calibre's master index, the one-entry menus (Today's Reading, My Day, Lead Story, Glossary) and its SVG title page, parked with `linear="no"`; CrossInk's source never reads `linear`, so it showed them. They're now removed from the book, along with guide references to missing files (Calibre's masthead). The cover stays in `<meta name="cover">`. `verify` warns if the last page isn't the glossary or any page has `linear="no"`.
 - **Testing:** locally on a copy of No. 3 (6 pages removed, `verify` clean) and one test build on the VM (throwaway image, `--no-library --out`, status folder read-only, the `news` stack untouched): 30 articles, `pages_removed: 6`, `verify` passed. Weather timed out from the VM and the VM's `status.json` was 25.5 h old, so My Day printed both "unavailable" lines.
 - **On the X4, the test EPUB (as I reported it):** all three look good: Today's Reading without the My Day line, the paper ending at the glossary, and the sleep-screen cover.
-- **Unverified until after the merge:** the file name, on an OPDS download with "Title - Author".
+- ~~**Unverified until after the merge:** the file name, on an OPDS download with "Title - Author".~~ **Checked 19 Dec** after the merge (below).
+
+### After the merge of PR #11 (19 Dec, afternoon)
+
+All as I reported it; nothing here was rechecked from the repo side.
+
+- **Merged:** PR #11 (`b700d95`) at about 12:40, and Portainer redeployed `news`.
+- **Today's issue rebuilt** with `build.py build --force`: it replaced the old-style No. 3, kept number 3, and has the new title `2026-12-19 Saturday`.
+- **The X4's OPDS setting:** OPDS Servers → Pocket News → Filename is now "Title - Author".
+- **The file name is confirmed:** today's issue, downloaded through OPDS, saved as `2026-12-19 Saturday - Pocket News.epub`. The My Day line on Today's Reading and the pages after the glossary are gone. In my words: "the paper is perfect."
+- **X4 firmware: CrossInk 1.4.0.1-tiny → 2.0.0** (stable), at about 13:00.
+  - The device's own "Check for Updates" said "Update Failed", so it went on by the SD card route: Inky's download option for the X4 (`firmware-….bin`), uploaded through the X4's web File Manager, then Settings → System → SD Card Firmware Update. The steps are in the [Pocket News runbook](../runbooks/pocket-news.md#updating-the-firmware).
+  - The paper renders slightly differently (most likely the newer renderer). It looks good; no changes wanted for now.
+  - The OPDS browser is now under File Transfer.
+  - The new per-server option **"Use Server Filename" is OFF** (confirmed 19 Dec). On, it would save calibre-server's name instead of the date-first one.
+  - Reader settings: Embedded Style on, Paragraph Alignment Left, Force Paragraph Indents off, Alegreya 10 pt, finished books move to the Read folder, Long-press Action = Chapter Skip.
+  - Unverified: whether the download above was before or after the update, and Alegreya's coverage of the paper's symbols (the font checks used Bitter and Lexend Deca).
+- **The test VM's 09:35 status run** ended with SIGTERM because I shut the VM down; the VM isn't on all the time. Closed, no investigation needed.
 
 ## Checks
 
@@ -187,6 +204,7 @@ The three problems from my X4 report, one commit each.
 - [x] `homelab_status` on the test VM: `changed=8`, then `changed=0`; timer at 04:20; `status.json` with all nine sections
 - [x] On the X4 (mine): My Day with the weather (myday-1) and with the homelab's health (myday-2)
 - [x] My Day on production: issue No. 3 (19 Dec), on page 2 with the weather and nine OK lines, checked on the X4 (mine)
+- [x] The OPDS download name on production: `2026-12-19 Saturday - Pocket News.epub`, no My Day line on Today's Reading, the paper ends at the glossary (19 Dec, after PR #11, on the X4, mine)
 
 ## What broke and how I fixed it
 
@@ -214,7 +232,7 @@ The three problems from my X4 report, one commit each.
 - **The cover keeps a lead headline that failed:** the cover is drawn before downloading, so if the lead story fails on the last pass, the cover still shows its headline. Not fixed yet.
 - **The Hill:** one article page failed on pass 1 of the first production build, and the replacement worked. Watch it alongside Kotaku (whose pages refuse Calibre; it didn't fail that night). On 18 Dec Kotaku failed from the test VM with `main`'s image as well (cause unverified, possibly rate limiting after repeated test runs), and worked on prod at 04:30.
 - **A Kotaku replacement** for Play: to be proposed and approved.
-- ~~**Download file name**~~ **fixed 19 Dec on `news-week13-checks`, after the merge unverified:** CrossInk builds the name itself from the OPDS title and author, so the issue title is now `2026-12-19 Saturday` and the X4's OPDS Filename setting becomes "Title - Author": `2026-12-19 Saturday - Pocket News.epub`. Checked after the merge, on an OPDS download.
+- ~~**Download file name**~~ **fixed 19 Dec (PR #11) and confirmed after the merge:** CrossInk builds the name itself from the OPDS title and author, so the issue title is now `2026-12-19 Saturday` and the X4's OPDS Filename setting is "Title - Author" (with "Use Server Filename" OFF on CrossInk 2.0.0). Today's issue, downloaded through OPDS, saved as `2026-12-19 Saturday - Pocket News.epub`.
 - ~~**The sleep-screen cover without the title page**~~ **checked 19 Dec** on the X4 with the test EPUB: the cover still shows on the sleep screen (from `<meta name="cover">` alone).
 - **Remove `legacy_issue_title()`** from `build.py` once the old-style issues (`Pocket News — …`) have aged out of the library (`keep_issues: 7`, about 26 Dec). It lets a `--force` rebuild during the switch-over week replace a same-day issue that still has the old title.
 - **Portainer socket gap:** now seen on production as well as the VM, the strongest case yet for fixing it (mount `/var/run`, or restart Portainer after a Docker upgrade). It touches roles, so it gets its own change.

@@ -9,7 +9,7 @@ I want to read the news instead of watching it: one short paper each morning, ma
 The X4 shapes most of the design:
 
 - An ESP32-C3 with very little RAM and a 480×800 grayscale screen. It **can't decode progressive JPEGs**, and large or embedded fonts waste its memory.
-- CrossInk has an OPDS browser (File Transfer), with servers saved under Settings → System → OPDS Servers. It **won't trust my private CA**, so the catalog has to be plain HTTP.
+- CrossInk has an OPDS browser (File Transfer), with servers saved under Settings → System → OPDS Servers (CrossInk 1.4.0.1; the X4 runs 2.0.0 since 19 Dec 2026, see the [runbook](../runbooks/pocket-news.md#read-it-on-the-x4)). It **won't trust my private CA**, so the catalog has to be plain HTTP.
 - CrossInk shows the open book's cover while the X4 sleeps (unverified; to be checked on the device), so the cover is the paper's front page.
 
 An iPhone reader was in the first plan and was dropped on 17 Dec 2026 to keep the project small: the X4 is the only device it's built and tested for.

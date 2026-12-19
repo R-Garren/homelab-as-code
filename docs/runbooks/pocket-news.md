@@ -52,7 +52,7 @@ A build takes a few minutes. Its log ends with `done: 2026-12-19 Saturday, N art
 | Group | Checks | When one fails |
 | --- | --- | --- |
 | X4-safety | A readable EPUB (mimetype first and stored, every manifest file present, spine items in the manifest, well-formed pages); every image a baseline, grayscale JPEG no larger than 480×800; no font files, fonts in the manifest or `@font-face` | The build repairs it (drops the bad image with its `<img>`, removes the font or the rule), verifies again, and stops only if a problem survives: `VERIFY FAILED after repair`. `verify` exits 1 |
-| Content | Skip patterns (opinion, sponsored) in the book; Politics balance; the front page against the book (entries and count); the glossary counts; empty sections; the title page out of the reading order and the cover in the metadata and guide; the front page's layout (no `<h1>`, links or ratings, one description); the section name not repeated; source links (href equals the text without spaces); one deck at most, never repeating the first paragraph; one `###` end mark before the source line; My Day is page 2, and present when `paper.yaml` has `my_day` | A `VERIFY WARNING` line in the log; the paper still goes to the library. `verify` prints `WARN` and exits 0 |
+| Content | Skip patterns (opinion, sponsored) in the book; Politics balance; the front page against the book (entries and count); the glossary counts; empty sections; the cover image in the OPF metadata; the book ends with the glossary, with no `linear="no"` page, no Calibre title page and no guide reference to a missing file; the front page's layout (no `<h1>`, links or ratings, one description); the section name not repeated; source links (href equals the text without spaces); one deck at most, never repeating the first paragraph; one `###` end mark before the source line; My Day is page 2, and present when `paper.yaml` has `my_day` | A `VERIFY WARNING` line in the log; the paper still goes to the library. `verify` prints `WARN` and exits 0 |
 
 ### Reading the build log
 
@@ -106,7 +106,8 @@ The name itself comes from Pi-hole (`news.home.arpa` in `FTLCONF_dns_hosts`, `st
    - **How CrossInk builds the name** (read in `uxjulia/CrossInk`'s source, 19 Dec 2026): `title + " - " + author`, then it trims spaces and dots at the ends, replaces `/ \ : * ? " < > |` with `_`, drops control characters, cuts at 150 bytes and adds `.epub`. The title has none of those characters, so nothing is replaced. The build's own `Pocket-News-YYYY-MM-DD.epub` and calibre-server's download name aren't used.
    - **"Use server filename":** not present in CrossInk 1.4.0.1 (its OPDS settings show only Server Name, URL, Username, Password and Filename). If a later version adds it, keep it off: it would save calibre-server's name (`… - Pocket News_N.epub`) instead.
 2. **File Transfer → OPDS → Pocket News.** Open the newest issue (newest first under "By date", or under the `Pocket News` series) and download the EPUB.
-3. Open it. The cover is the front page and shows while the X4 sleeps (confirmed 18 Dec). Calibre's title page is out of the reading order, so the book opens on Today's Reading.
+3. Open it. The cover is the front page and shows while the X4 sleeps (confirmed 18 Dec; since 19 Dec the title page is removed, and the cover comes only from the OPF metadata, `<meta name="cover">`, which CrossInk reads first). The book opens on Today's Reading and ends with the glossary.
+   - **No hidden pages:** CrossInk ignores `linear="no"` and shows such pages in spine order, so Calibre's title page, master index and one-entry section menus are removed from the book (spine, manifest, NCX and guide), not parked at the end.
 
 What the paper looks like on the X4, and why:
 

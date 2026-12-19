@@ -101,13 +101,42 @@ The name itself comes from Pi-hole (`news.home.arpa` in `FTLCONF_dns_hosts`, `st
 
 ## Read it on the X4
 
-1. **Settings → System → OPDS Servers → add a server.** Name `Pocket News`, URL `http://news.home.arpa/opds`, no username or password, **Filename: Title - Author**. If the X4 won't resolve the name, it isn't using Pi-hole for DNS; check that it got its address from Pi-hole's DHCP.
-   - **Why "Title - Author":** the issue's title is its date and weekday (`2026-12-19 Saturday`), so CrossInk saves it as `2026-12-19 Saturday - Pocket News.epub`. The X4's file list shows only the first few words of a name, and these sort by date. With "Author - Title" every issue starts "Pocket News - …" and they look the same.
-   - **How CrossInk builds the name** (read in `uxjulia/CrossInk`'s source, 19 Dec 2026): `title + " - " + author`, then it trims spaces and dots at the ends, replaces `/ \ : * ? " < > |` with `_`, drops control characters, cuts at 150 bytes and adds `.epub`. The title has none of those characters, so nothing is replaced. The build's own `Pocket-News-YYYY-MM-DD.epub` and calibre-server's download name aren't used.
-   - **"Use server filename":** not present in CrossInk 1.4.0.1 (its OPDS settings show only Server Name, URL, Username, Password and Filename). If a later version adds it, keep it off: it would save calibre-server's name (`… - Pocket News_N.epub`) instead.
-2. **File Transfer → OPDS → Pocket News.** Open the newest issue (newest first under "By date", or under the `Pocket News` series) and download the EPUB.
+The X4 runs **CrossInk 2.0.0** (stable), updated from 1.4.0.1-tiny on 19 Dec 2026. The paper renders slightly differently on 2.0.0 than on 1.4.0.1 (most likely the newer renderer); it looks good and nothing was changed for it.
+
+### The OPDS server (once)
+
+1. **OPDS Servers → add a server.** Name `Pocket News`, URL `http://news.home.arpa/opds`, no username or password, **Filename: Title - Author**, **Use Server Filename: OFF**. If the X4 won't resolve the name, it isn't using Pi-hole for DNS; check that it got its address from Pi-hole's DHCP.
+   - **Where:** on 1.4.0.1 the list was Settings → System → OPDS Servers. Where 2.0.0 keeps it is unverified; the setting itself (OPDS Servers → Pocket News → Filename) is "Title - Author" on my X4.
+   - **Why "Title - Author":** the issue's title is its date and weekday (`2026-12-19 Saturday`), so CrossInk saves it as `2026-12-19 Saturday - Pocket News.epub` (confirmed 19 Dec on an OPDS download). The X4's file list shows only the first few words of a name, and these sort by date. With "Author - Title" every issue starts "Pocket News - …" and they look the same.
+   - **How CrossInk builds the name** (read in `uxjulia/CrossInk`'s source, 19 Dec 2026, before 2.0.0): `title + " - " + author`, then it trims spaces and dots at the ends, replaces `/ \ : * ? " < > |` with `_`, drops control characters, cuts at 150 bytes and adds `.epub`. The title has none of those characters, so nothing is replaced. The build's own `Pocket-News-YYYY-MM-DD.epub` and calibre-server's download name aren't used.
+   - **"Use Server Filename" stays OFF.** It's a per-server option new in 2.0.0 (1.4.0.1 showed only Server Name, URL, Username, Password and Filename). Turned on, it would save calibre-server's name (`… - Pocket News_N.epub`) instead of the date-first one. OFF on my X4 (confirmed 19 Dec).
+
+### Every morning
+
+2. **File Transfer → OPDS → Pocket News.** On 2.0.0 the OPDS browser is under File Transfer (the exact label of its entry there is unverified). Open the newest issue (newest first under "By date", or under the `Pocket News` series) and download the EPUB. It saves as `YYYY-MM-DD Weekday - Pocket News.epub`.
 3. Open it. The cover is the front page and shows while the X4 sleeps (confirmed 18 Dec; since 19 Dec the title page is removed, and the cover comes only from the OPF metadata, `<meta name="cover">`, which CrossInk reads first). The book opens on Today's Reading and ends with the glossary.
-   - **No hidden pages:** CrossInk ignores `linear="no"` and shows such pages in spine order, so Calibre's title page, master index and one-entry section menus are removed from the book (spine, manifest, NCX and guide), not parked at the end.
+   - **No hidden pages:** CrossInk ignores `linear="no"` and shows such pages in spine order, so Calibre's title page, master index and one-entry section menus are removed from the book (spine, manifest, NCX and guide), not parked at the end. (Read in the source before 2.0.0; whether 2.0.0 reads `linear` is unverified, and it doesn't matter while the pages are removed.)
+4. A finished issue moves to the Read folder (a reader setting, below).
+
+### Reader settings that matter for the paper
+
+| Setting | Value | Why |
+| --- | --- | --- |
+| Embedded Style | on | The paper's own CSS: banners, italic decks, My Day's layout |
+| Paragraph Alignment | Left | |
+| Force Paragraph Indents | off | |
+| Font | Alegreya, 10 pt | The `###` and symbol checks below were made against Bitter and Lexend Deca; Alegreya's coverage is unverified |
+| Finished books | move to the Read folder | |
+| Long-press Action | Chapter Skip | Moves between the paper's chapters (Today's Reading, My Day, the sections, the glossary) |
+
+### Updating the firmware
+
+The on-device updater failed from 1.4.0.1 ("Check for Updates" said "Update Failed"), so 2.0.0 went on by the **SD card route**:
+
+1. Download the X4 firmware (`firmware-….bin`) with Inky's download option for the X4.
+2. Upload it through the X4's web File Manager.
+3. On the X4: **Settings → System → SD Card Firmware Update.**
+4. Afterwards check the OPDS server's Filename and **Use Server Filename (OFF)**, download the day's issue once, and check its file name and that it ends at the glossary.
 
 What the paper looks like on the X4, and why:
 

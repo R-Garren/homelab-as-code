@@ -35,4 +35,65 @@
     group: root
     mode: "0600"
   diff: false
-  notify: Reload WireGuard peers
+  register: wireguard_host_conf
+
+# The peers reach the running tunnel here, in this role, not from a handler:
+# a pending handler is dropped when a later role fails, and the next run would
+# find wg0.conf already correct and never reload (the 18 Dec 2026 revoke bug).
+- name: Look up the WireGuard container
+  community.docker.docker_container_info:
+    name: "{{ wireguard_host_container_name }}"
+  register: wireguard_host_container
+
+# Public keys and addresses only: wg show never prints a private key here.
+# Read-only, so it runs in --check too. Skipped on a from-zero run, when the
+# vpn stack doesn't exist yet: the container reads wg0.conf when it starts.
+- name: Read the live peers from the running tunnel
+  community.docker.docker_container_exec:
+    container: "{{ wireguard_host_container_name }}"
+    argv: [wg, show, wg0, allowed-ips]
+  register: wireguard_host_live
+  changed_when: false
+  check_mode: false
+  when:
+    - wireguard_host_container.exists
+    - wireguard_host_container.container.State.Running
+
+# Sorted "public_key address" pairs on both sides, so order never counts as drift.
+# A live peer with no allowed IPs reads "<key> (none)" and simply doesn't match.
+- name: Compare the live peers with the inventory
+  ansible.builtin.set_fact:
+    wireguard_host_sync_needed: >-
+      {{ (wireguard_host_live is not skipped)
+         and (wireguard_host_conf is changed
+              or wireguard_host_live_pairs != wireguard_host_inventory_pairs) }}
+  vars:
+    wireguard_host_live_pairs: >-
+      {{ (wireguard_host_live.stdout | default('')).splitlines()
+         | map('split') | map('join', ' ') | select | sort }}
+    wireguard_host_inventory_pairs: >-
+      {{ wireguard_host_peers | map(attribute='public_key')
+         | zip(wireguard_host_peers | map(attribute='address'))
+         | map('join', ' ') | sort }}
+
+# Applies peer and key changes without dropping the tunnel. Address, port and
+# PostUp changes need a container restart instead (see the README).
+- name: Apply wg0.conf to the running tunnel
+  community.docker.docker_container_exec:
+    container: "{{ wireguard_host_container_name }}"
+    argv:
+      - bash
+      - -c
+      - wg syncconf wg0 <(wg-quick strip wg0)
+  changed_when: true
+  when:
+    - wireguard_host_sync_needed | bool
+    - not ansible_check_mode
+
+- name: Report that --check would apply wg0.conf to the running tunnel
+  ansible.builtin.debug:
+    msg: "Would run wg syncconf: wg0.conf changed, or the live peers differ from the inventory."
+  changed_when: true
+  when:
+    - wireguard_host_sync_needed | bool
+    - ansible_check_mode

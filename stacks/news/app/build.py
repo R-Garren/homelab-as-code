@@ -500,9 +500,6 @@ def summary_page(paper, plan):
     out = ['<div class="pn-summary">',
            f'<p class="pn-edition">{_e(date.strftime("%A"))}, {date.day} {_e(date.strftime("%B %Y"))}'
            f' · {_e(plan["edition"])} · {plan["article_count"]} articles</p>']
-    if plan.get("my_day"):
-        # One line, outside the summary lists: trim_summary() and verify only read those.
-        out.append(f'<p class="pn-summary-myday">{_e(paper["my_day"]["title"])}: weather and homelab health</p>')
     groups = []
     if plan["lead"]:
         groups.append((plan["lead_section"], [plan["lead"]], True))

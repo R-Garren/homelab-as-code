@@ -110,7 +110,7 @@ The name itself comes from Pi-hole (`news.home.arpa` in `FTLCONF_dns_hosts`, `st
 
 What the paper looks like on the X4, and why:
 
-- **Today's Reading:** one line per article (headline and outlet), the lead story with its description, and one bold line for My Day. The chapter menu is the way to jump; there are no links.
+- **Today's Reading:** one line per article (headline and outlet), the lead story with its description. The chapter menu is the way to jump; there are no links.
 - **My Day:** the weather and the homelab's health, about a page (below).
 - **Each article:** headline, an italic deck (the feed's description, left out when it repeats the first paragraph), the byline, the text, `###`, then the source.
 - **`###` and no symbols:** the paper embeds no fonts, and CrossInk's built-in reading fonts (Bitter, Lexend Deca) have no ■ or ∎. Check any new symbol against them first.
@@ -118,7 +118,7 @@ What the paper looks like on the X4, and why:
 
 ## My Day
 
-A short page right after Today's Reading, with its own banner: **the weather** for Kingston, TN, and **the homelab's health**. Both are set in the `my_day` block of `paper.yaml`; taking the block out prints the paper without the page (and without its line on Today's Reading).
+A short page right after Today's Reading, with its own banner: **the weather** for Kingston, TN, and **the homelab's health**. Both are set in the `my_day` block of `paper.yaml`; taking the block out prints the paper without the page. Today's Reading doesn't mention it: My Day has its own banner and chapter (its one-line pointer was removed on 19 Dec).
 
 ### Weather
 
@@ -167,7 +167,7 @@ Write it again now: `sudo systemctl start homelab-status.service`.
 ### Changing My Day's look
 
 - **Every class needs its own CSS rule, and no two rules may come out identical.** Calibre renames a class with no rule, and it also **merges classes whose final styles are the same**: on 18 Dec `div.pn-myday { margin: 0 }` came out as `div.pn-summary`, and `verify` lost track of the page. Make each new rule differ from every other one (by element, too).
-- My Day must stay free of the article and summary classes (`pn-headline`, `pn-source*`, `pn-edition`, `pn-summary-list`, `pn-byline`), or the front-page checks will count it. Its line on Today's Reading (`p.pn-summary-myday`) stays outside the summary lists for the same reason.
+- My Day must stay free of the article and summary classes (`pn-headline`, `pn-source*`, `pn-edition`, `pn-summary-list`, `pn-byline`), or the front-page checks will count it.
 - Symbols: `°` and `·` passed the font check against CrossInk's Bitter and Lexend Deca; arrows (`→ ↑ ↓`) are missing from Lexend Deca. Status words are plain OK and CHECK.
 
 ### Rolling it out to production

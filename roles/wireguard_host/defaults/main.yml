@@ -3,7 +3,7 @@
 # Only wg0.conf may live here: the image brings up every .conf it finds.
 wireguard_host_config_dir: /opt/homelab/wireguard
 
-# Must match container_name in stacks/vpn/compose.yaml (the reload handler uses it).
+# Must match container_name in stacks/vpn/compose.yaml (the peer sync runs in it).
 wireguard_host_container_name: wireguard
 
 # Tunnel network (ADR 0009). The server is .1, phones get .2 and up.

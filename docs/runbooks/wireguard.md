@@ -72,8 +72,8 @@ Each phone makes its own key pair; only its **public** key leaves the phone ([AD
        address: 10.13.13.N/32
    ```
 
-4. **Apply it:** `ansible-lint`, then `ansible-playbook -i inventories/prod playbooks/site.yml`. Expect `Template wg0.conf` and `Re-read wg0.conf in the running tunnel` as `changed`. Phones already connected stay connected.
-5. **Check:** `ssh homelab-prod 'docker exec wireguard wg show wg0 peers'` lists the new key. On the phone, with Wi-Fi off, turn the tunnel on: **Latest handshake** appears within seconds, and `ssh homelab-prod 'docker exec pihole grep "from 172.21.0.2" /var/log/pihole/pihole.log | tail -3'` shows its lookups.
+4. **Apply it:** `ansible-lint`, then `ansible-playbook -i inventories/prod playbooks/site.yml`. Expect `Template wg0.conf` and `Apply wg0.conf to the running tunnel` as `changed`. Phones already connected stay connected.
+5. **Check:** [the live peers match the inventory](#check-that-the-live-peers-match-the-inventory). On the phone, with Wi-Fi off, turn the tunnel on: **Latest handshake** appears within seconds, and `ssh homelab-prod 'docker exec pihole grep "from 172.21.0.2" /var/log/pihole/pihole.log | tail -3'` shows its lookups.
 6. **Commit** `vars.yml` (public keys only).
 
 ## Revoke a phone
@@ -81,12 +81,27 @@ Each phone makes its own key pair; only its **public** key leaves the phone ([AD
 For a lost, stolen, replaced or unused phone:
 
 1. Delete its entry from `wireguard_host_peers`.
-2. `ansible-playbook -i inventories/prod playbooks/site.yml`. The handler removes the peer from the running tunnel at once; other phones aren't affected.
-3. Check that `ssh homelab-prod 'docker exec wireguard wg show wg0 peers'` no longer lists its key, then commit.
+2. `ansible-playbook -i inventories/prod playbooks/site.yml`. Expect `Template wg0.conf` and `Apply wg0.conf to the running tunnel` as `changed`: the role removes the peer from the running tunnel at once, before any later role runs, so a failure further on in the play can't undo it. Other phones aren't affected.
+3. [Check that the live peers match the inventory](#check-that-the-live-peers-match-the-inventory) (the revoked key is gone), then commit.
 
 That's all: the phone's private key only ever worked with this server, so nothing else needs rotating. Its address can be given to the next phone. A replacement phone is set up with **Add a phone**, with a new key pair.
 
-**Replace the server key** only if the server's private key may have leaked (the vault password, or a copy of `vault.yml` with it). Generate a new one into the inventory's `vault.yml` the same way as the first (never printed), update `wireguard_host_public_key` and rerun the playbook. The handler's `wg syncconf` applies the new key; every phone loses the tunnel until the new public key is pasted into it.
+**Replace the server key** only if the server's private key may have leaked (the vault password, or a copy of `vault.yml` with it). Generate a new one into the inventory's `vault.yml` the same way as the first (never printed), update `wireguard_host_public_key` and rerun the playbook. The role's `wg syncconf` applies the new key; every phone loses the tunnel until the new public key is pasted into it.
+
+## Check that the live peers match the inventory
+
+After any peer change, and whenever My Day shows WireGuard unknown peers. From the repo on the desktop (read-only, one ssh call):
+
+```bash
+diff <(ssh homelab-prod 'docker exec wireguard wg show wg0 allowed-ips' | awk '{print $1, $2}' | sort) \
+     <(python3 -c 'import yaml; [print(p["public_key"], p["address"]) for p in yaml.safe_load(open("inventories/prod/group_vars/all/vars.yml"))["wireguard_host_peers"]]' | sort)
+```
+
+No output means they match: the same public keys with the same `/32`s. Only public keys and addresses are compared; `wg0.conf` and the private key are never read. A line starting `<` is live but not in the inventory; `>` is in the inventory but not live.
+
+**If they don't match,** run `site.yml`: since 19 Dec 2026 `wireguard_host` compares the live peers with the inventory on every run, and `Apply wg0.conf to the running tunnel` reports `changed` when it brings them back in line, even if `wg0.conf` itself didn't change.
+
+**Fallback, for a server that doesn't have that fix yet** (prod until it's rolled out): `ssh homelab-prod 'docker restart wireguard'`. The container brings the tunnel up again from `wg0.conf`, which drops any stale peer; connected phones lose the tunnel for a few seconds. That's how the test VM's stale peer from 18 Dec disappeared on 19 Dec: the container restarted at 09:37 after a VM shutdown and re-read `wg0.conf`.
 
 ## Moving house, or a new ISP or router
 

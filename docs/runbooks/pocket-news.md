@@ -45,7 +45,7 @@ docker cp news:/tmp/pocket-news/Pocket-News-$(date +%F).epub .
 docker exec news python3 /app/build.py verify /tmp/pocket-news/Pocket-News-$(date +%F).epub
 ```
 
-A build takes a few minutes. Its log ends with `done: Pocket News — …, N articles, N failed feed(s), N skipped`. `verify` prints the title, series and issue number, the table of contents, the Politics counts, the summary's entries, the decks and one line per image (`baseline, 1 component(s), 480x320`).
+A build takes a few minutes. Its log ends with `done: 2026-12-19 Saturday, N articles, N failed feed(s), N skipped`. `verify` prints the title, series and issue number, the table of contents, the Politics counts, the summary's entries, the decks and one line per image (`baseline, 1 component(s), 480x320`).
 
 **The paper always publishes** (ADR 0010). `verify` has two groups:
 
@@ -101,7 +101,10 @@ The name itself comes from Pi-hole (`news.home.arpa` in `FTLCONF_dns_hosts`, `st
 
 ## Read it on the X4
 
-1. **Settings → System → OPDS Servers → add a server.** Name `Pocket News`, URL `http://news.home.arpa/opds`, no username or password. If the X4 won't resolve the name, it isn't using Pi-hole for DNS; check that it got its address from Pi-hole's DHCP.
+1. **Settings → System → OPDS Servers → add a server.** Name `Pocket News`, URL `http://news.home.arpa/opds`, no username or password, **Filename: Title - Author**. If the X4 won't resolve the name, it isn't using Pi-hole for DNS; check that it got its address from Pi-hole's DHCP.
+   - **Why "Title - Author":** the issue's title is its date and weekday (`2026-12-19 Saturday`), so CrossInk saves it as `2026-12-19 Saturday - Pocket News.epub`. The X4's file list shows only the first few words of a name, and these sort by date. With "Author - Title" every issue starts "Pocket News - …" and they look the same.
+   - **How CrossInk builds the name** (read in `uxjulia/CrossInk`'s source, 19 Dec 2026): `title + " - " + author`, then it trims spaces and dots at the ends, replaces `/ \ : * ? " < > |` with `_`, drops control characters, cuts at 150 bytes and adds `.epub`. The title has none of those characters, so nothing is replaced. The build's own `Pocket-News-YYYY-MM-DD.epub` and calibre-server's download name aren't used.
+   - **"Use server filename":** not present in CrossInk 1.4.0.1 (its OPDS settings show only Server Name, URL, Username, Password and Filename). If a later version adds it, keep it off: it would save calibre-server's name (`… - Pocket News_N.epub`) instead.
 2. **File Transfer → OPDS → Pocket News.** Open the newest issue (newest first under "By date", or under the `Pocket News` series) and download the EPUB.
 3. Open it. The cover is the front page and shows while the X4 sleeps (confirmed 18 Dec). Calibre's title page is out of the reading order, so the book opens on Today's Reading.
 

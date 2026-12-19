@@ -459,6 +459,18 @@ def rebalance(paper, plan):
 
 
 def issue_title(paper, date):
+    """ISO date and weekday ("2026-12-19 Saturday"). The X4's file list shows only the first
+    few words of a name, and with OPDS "Filename: Title - Author" CrossInk saves the issue as
+    "2026-12-19 Saturday - Pocket News.epub": the newest is easy to spot, and names sort by date.
+    The author, publisher and series stay paper["name"]."""
+    return f"{date.isoformat()} {date.strftime('%A')}"
+
+
+def legacy_issue_title(paper, date):
+    """The title issues had before 19 Dec 2026 ("Pocket News — Saturday, 19 December 2026").
+    Only for the switch-over week: a --force rebuild of a day whose issue still has the old
+    title must replace it, not add a second issue. Remove once the old-style issues have aged
+    out of the library (keep_issues: about 26 Dec 2026)."""
     return f"{paper['name']} — {date.strftime('%A')}, {date.day} {date.strftime('%B %Y')}"
 
 
@@ -2031,7 +2043,9 @@ def cmd_build(args):
 
         state = read_state()
         existing = library_issues(paper["name"]) if args.library else []
-        same_day = [b for b in existing if b.get("title") == title]
+        # The same date only, in either title format (legacy_issue_title: switch-over week).
+        same_day = [b for b in existing
+                    if b.get("title") in (title, legacy_issue_title(paper, date))]
         if same_day and not args.force:
             log(f"{title} is already in the library; use --force to rebuild it")
             return 0

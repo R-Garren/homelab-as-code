@@ -1,6 +1,6 @@
 # ADR 0009: WireGuard remote access with phone-made keys and a plain config-runner image
 
-**Status:** Accepted · **Date:** 5 Dec 2026
+**Status:** Accepted · **Date:** 5 Dec 2026 · **Amended:** 19 Dec 2026 (the peer reload is a task in the role with a live-peer check, not a handler)
 
 ## Context
 
@@ -92,7 +92,7 @@ Following [ADR 0003](0003-ansible-owns-host-portainer-owns-apps.md):
 - **One WireGuard secret in Git, encrypted.** Phone private keys never leave the phones, and `git log -p` contains no private key in any form.
 - **Nothing new to back up.** The config is rebuilt from Vault and `vars.yml`; the container keeps no state. `backup_volumes` doesn't change ([ADR 0008](0008-backups.md)). The image's declared `/sys/fs/cgroup` volume shows up in `docker volume ls` as an unnamed volume, and holds nothing worth keeping.
 - **A lost or replaced phone means a new key pair,** not a restore: delete its entry from `wireguard_host_peers`, rerun the playbook, and set the new phone up like the first. Revoking is the same edit.
-- **A peer change needs the running tunnel to re-read the file.** Ansible owns the file, Portainer owns the container, the same gap as Unbound's `pi-hole.conf`. The role's handler reloads it; the exact command is settled on the test VM.
+- **A peer change needs the running tunnel to re-read the file.** Ansible owns the file, Portainer owns the container, the same gap as Unbound's `pi-hole.conf`. The role reloads it; the exact command is settled on the test VM. *Amended 19 Dec 2026:* the reload was a handler until then, and Ansible drops pending handlers when a later task fails, so a revoked peer could stay live. It now runs as a task inside `wireguard_host`, when `wg0.conf` changed or the live peers (public keys and addresses) differ from the inventory.
 - **Pi-hole sees every VPN phone as the container's address,** because of the masquerade rule. VPN phones can't be told apart in the Query Log. Acceptable for one or two phones.
 - **If the public IP changes, the tunnel stops until I update the phone.** Noticing it is manual, and the runbook says how.
 - **Moving house or ISP changes no code.** It means a new port forward, a check that the new connection has a real public IPv4 address, and a new endpoint on each phone. If the new ISP uses carrier-grade NAT, port forwarding can't work, and option F (Tailscale) is the fallback; that would be a new ADR.
@@ -103,4 +103,4 @@ Following [ADR 0003](0003-ansible-owns-host-portainer-owns-apps.md):
 
 - **Pi-hole sees VPN clients as `172.21.0.2`,** the container's fixed address on the `vpn_default` network (172.21.0.0/24). Pi-hole's listening mode is `LOCAL` on both servers, which accepts it because that network is directly connected to the host, and UFW already allows 53 from anywhere.
 - **`docker stop` is clean:** `wg-quick down` removes `wg0` and the `wg_nat` table, both of which only ever existed inside the container. Portainer's **Pull and redeploy** brings them back.
-- **The handler's reload command is `wg syncconf wg0 <(wg-quick strip wg0)`.** It works because the stack mounts the **folder**, so the container sees each new `wg0.conf` Ansible writes. Unbound's `pi-hole.conf` is mounted as a single file, so it keeps showing the old copy after Ansible replaces the file, and still needs a container restart.
+- **The reload command is `wg syncconf wg0 <(wg-quick strip wg0)`.** It works because the stack mounts the **folder**, so the container sees each new `wg0.conf` Ansible writes. Unbound's `pi-hole.conf` is mounted as a single file, so it keeps showing the old copy after Ansible replaces the file, and still needs a container restart.

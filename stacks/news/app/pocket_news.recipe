@@ -187,3 +187,4 @@ class PocketNews(BasicNewsRecipe):
             title = etree.SubElement(head_el, 'title')
         title.text = a['title']
         return lh.tostring(root, encoding='unicode')
+pn_ci_red_test = undefined_name_for_the_ci_red_test

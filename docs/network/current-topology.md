@@ -67,7 +67,7 @@ Gateway ports: 1 desktop, 2 gateway eero, 3 ThinkPad 11e, 4 game console. No dev
 | IPv6 | Off | No IPv6 DNS path around Pi-hole |
 | Reservations and port forwards | None | Nothing to recreate before bridge mode |
 | Profiles | None | Nothing lost in bridge mode |
-| Guest network | Never configured | Check after Step 8 whether it is still offered (input for the segmentation plan) |
+| Guest network | Never configured | Check after Step 8 whether it is still offered (input for the segmentation plan). *19 Dec 2026:* not checked after Step 8 (unverified); the segmentation plan it was input for was dropped from v2 on 23 Nov 2026 |
 | eero Plus | Not subscribed | Nothing lost in bridge mode |
 | UPnP | On | Devices can open ports on the eero; goes away in bridge mode |
 | Firmware | Update available on all three | Update before Step 8 |
@@ -77,7 +77,7 @@ Gateway ports: 1 desktop, 2 gateway eero, 3 ThinkPad 11e, 4 game console. No dev
 - **192.168.1.0/24:** gateway 192.168.1.254, DHCP and DNS from Pi-hole (192.168.1.10), 24-hour leases.
 - **192.168.4.0/22:** handed out by the gateway eero to its own Wi-Fi clients.
 - **IPv6:** off on the gateway and the eeros. `ipconfig /all` on the desktop shows no IPv6 DNS servers.
-- **Other subnets on the control node** that later designs must not overlap: 192.168.56.0/24 (VirtualBox host-only) and 172.30.64.0/20 (WSL; this one can change after a reboot).
+- **Other subnets on the control node** that later designs must not overlap: 192.168.56.0/24 (VirtualBox host-only; *gone since 25 Nov 2026*, when the test VM moved to Hyper-V and VirtualBox was uninstalled, [ADR 0007](../adr/0007-test-vm-on-hyper-v.md)) and 172.30.64.0/20 (WSL; this one can change after a reboot).
 
 ## Devices (counts only)
 
@@ -120,27 +120,35 @@ The network now has **one router, one subnet, one DHCP and DNS server, and one W
 ```mermaid
 flowchart TB
     internet(("Internet<br/>AT&T fiber"))
-    bgw["AT&T BGW320-500<br/>192.168.77.1<br/>only NAT and firewall · Wi-Fi off · DHCP off"]
+    phone(["Phone, away from home<br/>WireGuard tunnel 10.13.13.2"])
+    bgw["AT&T BGW320-500<br/>192.168.77.1<br/>only NAT and firewall · Wi-Fi off · DHCP off<br/>one port forward: UDP 51820 → .10"]
 
     subgraph lan["192.168.77.0/24 · DHCP and DNS: Pi-hole 192.168.77.10"]
-        thinkpad["ThinkPad 11e · Ubuntu<br/>192.168.77.10 (static)<br/>Pi-hole DHCP + DNS, Unbound, NPM, Portainer"]
-        desktop["Desktop · Windows 11<br/>Ansible control node (WSL), VirtualBox"]
+        thinkpad["ThinkPad 11e · Ubuntu · homelab-prod<br/>192.168.77.10 (static)<br/>Pi-hole DHCP + DNS, Unbound, NPM, Portainer,<br/>WireGuard, Pocket News (news)"]
+        desktop["Desktop · Windows 11<br/>Ansible control node (WSL), Hyper-V"]
+        testvm["test-homelab · Ubuntu VM on Hyper-V<br/>192.168.77.50 (reservation)<br/>off when not in use"]
         console["Game console"]
         eero1["eero 6+ · Bedroom<br/>bridge mode"]
         eero2["eero 6+ · Dining room<br/>bridge mode"]
         eero3["eero 6+ · Office<br/>bridge mode"]
         wifi(["All Wi-Fi clients<br/>Pi-hole pool 192.168.77.100–.249"])
+        x4(["Xteink X4 e-reader<br/>reads http://news.home.arpa (OPDS)"])
     end
 
+    phone -. "WireGuard, UDP 51820" .- internet
     internet --- bgw
     bgw ---|"Port 1"| desktop
     bgw ---|"Port 2, 1 Gbps"| eero1
     bgw ---|"Port 3"| thinkpad
     bgw ---|"Port 4"| console
+    desktop -. "Hyper-V external switch External-LAN" .- testvm
     eero1 -. "5 GHz wireless backhaul" .- eero2
     eero2 -. "5 GHz wireless backhaul" .- eero3
     eero1 & eero2 & eero3 -. "Wi-Fi" .- wifi
+    eero1 & eero2 & eero3 -. "Wi-Fi" .- x4
 ```
+
+*Diagram updated 19 Dec 2026* to show the network as it is now: the test VM on Hyper-V since 25 Nov ([ADR 0007](../adr/0007-test-vm-on-hyper-v.md)), WireGuard and its one port forward since 5 Dec ([ADR 0009](../adr/0009-wireguard-remote-access.md)), and Pocket News with the X4 since 17 Dec ([ADR 0010](../adr/0010-pocket-news.md)). The 17 Nov change itself is in the table below.
 
 Wired ports are unchanged. Every device, wired or wireless, is now on the same subnet.
 
@@ -155,8 +163,8 @@ Wired ports are unchanged. Every device, wired or wireless, is now on the same s
 | eero DHCP & NAT mode | Automatic (router) | Bridge |
 | DHCP servers | Pi-hole (192.168.1.x) and the gateway eero (192.168.4.x) | Pi-hole only: pool .100–.249, 24-hour leases, gateway .1, DNS .10 |
 | Server address | 192.168.1.10 | 192.168.77.10 (static, netplan) |
-| Pi-hole local DNS and NPM proxy hosts | `pihole.lan`, `portainer.lan`, `wazuh.lan` on 192.168.1.10 | `pihole.lan`, `portainer.lan` on 192.168.77.10; `wazuh.lan` removed |
-| Port forwards | None (v1 WireGuard rule deleted 2026-11-16) | None |
+| Pi-hole local DNS and NPM proxy hosts | `pihole.lan`, `portainer.lan`, `wazuh.lan` on 192.168.1.10 | `pihole.lan`, `portainer.lan` on 192.168.77.10; `wazuh.lan` removed. *Since Week 7:* `home.arpa` names (`pihole`, `portainer`, `npm`), and `news.home.arpa` since Week 12 |
+| Port forwards | None (v1 WireGuard rule deleted 2026-11-16) | None on 17 Nov. *Since 5 Dec 2026 (Week 11):* one, UDP 51820 → 192.168.77.10 (WireGuard) |
 
 ### How it was checked
 
@@ -177,6 +185,6 @@ Wired ports are unchanged. Every device, wired or wireless, is now on the same s
 
 ### Still to do
 
-- Add the DHCP reservations from [ip-plan.md](ip-plan.md): eeros .2–.4, printer .52, PS5 .53, Switch .54. The test VM's .50 waits for the new v2 VM.
+- Add the DHCP reservations from [ip-plan.md](ip-plan.md): eeros .2–.4, printer .52, PS5 .53, Switch .54. ~~The test VM's .50 waits for the new v2 VM.~~ *Done:* the reservation for .50 moved to the Hyper-V VM's MAC on 25 Nov 2026 ([ADR 0007](../adr/0007-test-vm-on-hyper-v.md)).
 - Update the eero firmware, on a day with no other changes.
 - Find what is advertising IPv6: the server picked up two IPv6 unique local addresses even though IPv6 is off on the gateway, so another device on the LAN is sending router advertisements. It matters for the segmentation plan's firewall rules.

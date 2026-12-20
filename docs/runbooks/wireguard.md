@@ -101,7 +101,7 @@ No output means they match: the same public keys with the same `/32`s. Only publ
 
 **If they don't match,** run `site.yml`: since 19 Dec 2026 `wireguard_host` compares the live peers with the inventory on every run, and `Apply wg0.conf to the running tunnel` reports `changed` when it brings them back in line, even if `wg0.conf` itself didn't change.
 
-**Fallback, for a server that doesn't have that fix yet** (prod until it's rolled out): `ssh homelab-prod 'docker restart wireguard'`. The container brings the tunnel up again from `wg0.conf`, which drops any stale peer; connected phones lose the tunnel for a few seconds. That's how the test VM's stale peer from 18 Dec disappeared on 19 Dec: the container restarted at 09:37 after a VM shutdown and re-read `wg0.conf`.
+**Fallback, for a server that doesn't have that fix** (the test VM and prod both have it, prod since 19 Dec 2026 about 14:56): `ssh homelab-prod 'docker restart wireguard'`. The container brings the tunnel up again from `wg0.conf`, which drops any stale peer; connected phones lose the tunnel for a few seconds. That's how the test VM's stale peer from 18 Dec disappeared on 19 Dec: the container restarted at 09:37 after a VM shutdown and re-read `wg0.conf`.
 
 ## Moving house, or a new ISP or router
 

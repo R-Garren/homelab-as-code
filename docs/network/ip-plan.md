@@ -40,7 +40,7 @@ The AT&T BGW320 reportedly accepts 192.168.x.x and 172.16.x.x LAN ranges but not
 | 192.168.77.2 | eero access point (gateway unit) | Reservation |
 | 192.168.77.3 | eero access point | Reservation |
 | 192.168.77.4 | eero access point | Reservation |
-| 192.168.77.10 | ThinkPad 11e: Pi-hole, Unbound, Nginx Proxy Manager, Portainer | Static (netplan) |
+| 192.168.77.10 | ThinkPad 11e: Pi-hole, Unbound, Nginx Proxy Manager, Portainer, WireGuard, Pocket News | Static (netplan) |
 | 192.168.77.50 | Ubuntu test VM (Hyper-V) | Reservation |
 | 192.168.77.51 | Spare (was the OPNsense lab WAN, dropped from v2) | — |
 | 192.168.77.52 | Printer | Reservation |

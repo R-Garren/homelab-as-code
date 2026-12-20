@@ -14,7 +14,7 @@ Today's network is described in [current-topology.md](current-topology.md). The 
 | 40 | IoT | 192.168.40.0/24 | 192.168.40.1 | 5 streaming players or TVs with Roku, a Google TV, 3 smart speakers or streamers, a video doorbell, 2 game consoles, a printer |
 | 50 | Guest | 192.168.50.0/24 | 192.168.50.1 | Visitors' devices |
 
-**Why these subnets:** the third octet matches the VLAN ID, so an address tells you its zone at a glance. None of them overlap the networks already in use: the home LAN (192.168.77.0/24), VirtualBox host-only (192.168.56.0/24), WSL (172.30.64.0/20) and the planned WireGuard tunnel (10.13.13.0/24).
+**Why these subnets:** the third octet matches the VLAN ID, so an address tells you its zone at a glance. None of them overlap the networks already in use: the home LAN (192.168.77.0/24), VirtualBox host-only (192.168.56.0/24; *deleted 25 Nov 2026* with VirtualBox, [ADR 0007](../adr/0007-test-vm-on-hyper-v.md)), WSL (172.30.64.0/20) and the planned WireGuard tunnel (10.13.13.0/24).
 
 **Inside each /24**, the layout copies the home LAN plan: .1 gateway, .10–.49 static, .50–.99 reservations, .100–.249 DHCP pool.
 

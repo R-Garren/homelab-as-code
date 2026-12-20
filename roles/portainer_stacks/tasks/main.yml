@@ -24,6 +24,7 @@
   until: portainer_stacks_status.status == 200
   retries: 30
   delay: 2
+  check_mode: false   # read-only; uri is skipped in --check otherwise
 
 - name: Check whether an admin exists
   ansible.builtin.uri:
@@ -31,6 +32,22 @@
     validate_certs: false
     status_code: [204, 404]
   register: portainer_stacks_admin_check
+  check_mode: false   # read-only, so --check can go on
+
+# --check can't log in without an admin, so it reports and stops here.
+- name: Report that --check would create the admin and everything after it
+  ansible.builtin.debug:
+    msg: "Would create the Portainer admin, the Git source and every stack."
+  changed_when: true
+  when:
+    - ansible_check_mode
+    - portainer_stacks_admin_check.status == 404
+
+- name: Stop here in --check when there is no admin yet
+  ansible.builtin.meta: end_role
+  when:
+    - ansible_check_mode
+    - portainer_stacks_admin_check.status == 404
 
 - name: Create the admin user (first run only)
   ansible.builtin.uri:
@@ -60,6 +77,7 @@
     status_code: 200
   register: portainer_stacks_auth
   changed_when: false
+  check_mode: false   # only issues a token; changes no setting
   no_log: true
 
 - name: Save the auth header for later calls
@@ -81,6 +99,7 @@
      | selectattr('URL', 'equalto', portainer_stacks_docker_url) | list | length) > 0
   retries: 15
   delay: 2
+  check_mode: false   # read-only
   no_log: true
 
 - name: Save the environment ID
@@ -95,7 +114,23 @@
     validate_certs: false
     headers: "{{ portainer_stacks_headers }}"
   register: portainer_stacks_sources
+  check_mode: false   # read-only
   no_log: true
+
+# Without the Git source, --check has no source ID for the rest, so it reports and stops.
+- name: Report that --check would create the Git source and every stack
+  ansible.builtin.debug:
+    msg: "Would create the Git source {{ portainer_stacks_source_name }} and every stack."
+  changed_when: true
+  when:
+    - ansible_check_mode
+    - portainer_stacks_source_name not in (portainer_stacks_sources.json | default([], true) | map(attribute='name') | list)
+
+- name: Stop here in --check when the Git source is missing
+  ansible.builtin.meta: end_role
+  when:
+    - ansible_check_mode
+    - portainer_stacks_source_name not in (portainer_stacks_sources.json | default([], true) | map(attribute='name') | list)
 
 - name: Create the Git source (first run only)
   ansible.builtin.uri:
@@ -130,6 +165,7 @@
     validate_certs: false
     headers: "{{ portainer_stacks_headers }}"
   register: portainer_stacks_existing
+  check_mode: false   # read-only
   no_log: true
 
 - name: Save the existing stack names
@@ -154,3 +190,11 @@
   when: item.name not in portainer_stacks_existing_names
   changed_when: true
   no_log: true
+
+- name: Report that --check would create stacks
+  ansible.builtin.debug:
+    msg: "Would create stacks: {{ portainer_stacks_list | map(attribute='name') | reject('in', portainer_stacks_existing_names) | join(', ') }}"
+  changed_when: true
+  when:
+    - ansible_check_mode
+    - portainer_stacks_list | map(attribute='name') | reject('in', portainer_stacks_existing_names) | list | length > 0

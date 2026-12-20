@@ -19,6 +19,10 @@ portainer_network: proxy
 # Ignored once admin exists
 portainer_setup_token: ""
 
+# The Docker socket, bind-mounted at the same path inside the container. The role
+# restarts Portainer when its view of this file is stale (see tasks/main.yml).
+portainer_docker_socket: /var/run/docker.sock
+
 # Docker address Portainer manages. With -H, Portainer creates its environment ("primary")
 # right after the admin is created, so no browser setup is needed.
 portainer_docker_endpoint: "unix:///var/run/docker.sock"

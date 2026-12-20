@@ -1,6 +1,6 @@
 # Week 13: finish Pocket News, then the server cleanup
 
-**Date:** 19 Dec 2026 · **Status:** in progress. A4 done: the WireGuard revoke fix (PR #13) is tested on the test VM and on production since 19 Dec
+**Date:** 19 Dec 2026 · **Status:** in progress. A4 done: the WireGuard revoke fix (PR #13) is tested on the test VM and on production since 19 Dec. A5 and A6 (the Portainer socket gap and `portainer_stacks` in `--check`) are fixed and tested on the test VM; the prod rollout is still to do
 
 Part A finishes Pocket News (Week 12's open items); part B is the rest of the server cleanup, one change per day, test VM first. Pocket News' own Week 13 items so far (issue No. 3, the date-first title, the X4 on CrossInk 2.0.0) are recorded in the [Week 12 build log](week-12.md).
 
@@ -67,3 +67,79 @@ PR #13 merged (`b9d09eb`). **My decision: a conscious exception to "one server c
 - **`status.json`** (generated 2026-12-19T04:20:08, the morning run, so from before the rollout): `{'peers': [{'name': 'phone', 'in_tunnel': True, 'last_handshake': None}], 'unknown_peers': 0}`. A status run after the rollout is unverified; the next is 20 Dec 04:20.
 
 ~~**Still to do: the prod rollout**~~ **done 19 Dec** (above). A revoke on prod no longer needs a manual check afterwards, though the runbook's live-peer check stays the way to confirm one.
+
+## A5: the Portainer socket gap
+
+### The bug
+
+After a Docker upgrade, `portainer_stacks : Create each missing stack` failed with HTTP 500 until `docker restart portainer`. It was seen on the test VM on 17 and 18 Dec and on prod on 17 Dec ([Week 12 build log](week-12.md#what-broke-and-how-i-fixed-it), items 9 and 11), and it caused A4's lost handler.
+
+### The cause
+
+Checked in the source, then shown on the test VM:
+
+1. **`docker-ce`'s postinst restarts the socket unit.** On an upgrade or a downgrade it runs `deb-systemd-invoke restart docker.service docker.socket` (read in the 29.10.2 package for resolute).
+2. **The restarted socket unit makes a new socket file.** `docker.socket` has `ListenStream=/run/docker.sock` and `RemoveOnStop=no`. When it starts again and the path already exists, `bind()` gets `EADDRINUSE`, and systemd unlinks the path and binds a new socket with a new inode (`src/shared/socket-label.c`, systemd v255 and `main`). `dockerd -H fd://` then takes the new socket.
+3. **Portainer keeps the old one.** The `portainer` role bind-mounted the socket *file*. Live restore keeps Portainer running across the daemon restart, and a file bind mount stays on the old, unlinked inode that nothing listens on. Every call Portainer makes to Docker fails with "Cannot connect to the Docker daemon" (HTTP 500). Its own API keeps answering.
+
+The role's own "Restart Docker" handler (a `daemon.json` change) restarts only `docker.service`. The socket unit and its inode stay, so that path doesn't cause the gap (from the unit files; not tested).
+
+**The gap is silent when no stack is missing.** "Create each missing stack" only sends requests for missing stacks. With all four stacks present, `site.yml` finishes green while Portainer can't reach Docker, and only Portainer's Git-poll redeploys fail. On 17 and 18 Dec it showed only because `news` was missing.
+
+**Docker upgrades come only from `site.yml` or by hand.** unattended-upgrades allows only Ubuntu's own origins (`apt-config dump` on the test VM), so Docker isn't upgraded overnight. Checked on the test VM only; unverified on prod, which the same role configures.
+
+### Options considered
+
+| Option | What it would do | Why it wasn't chosen |
+| --- | --- | --- |
+| (a) Mount `/run` instead of the file | `/run:/var/run`, so a new socket shows up inside the container | Portainer runs as root, so it would also see everything else in `/run`: `containerd/containerd.sock` (container control that bypasses dockerd), `systemd/private` and `dbus/system_bus_socket` (start any unit), `snapd.socket`, `multipathd.socket`, `lxd-installer.socket`, the journal socket (it could write fake log entries), `credentials/` (systemd service credentials, which are secrets), the `sudo-rs` timestamps and `user/`. That's more paths to root than the one already accepted, outside Docker's API and its events. Rejected on least privilege. |
+| (b) Restart Portainer when the docker-ce version changed during the run | `base` records the version before its apt upgrade, and a later role compares | Links `base` to Docker, and it misses an upgrade made by hand between runs: the next run sees no version change and still has a stale Portainer. |
+| (c2) A socket folder just for Portainer | A systemd drop-in in the `docker` role adds a second `ListenStream=/run/docker-portainer/docker.sock` (`dockerd -H fd://` takes every socket it's given). Portainer mounts that folder at `/var/run`, so inside the container the path, and so Portainer's environment URL, stay the same. | It adds no privilege (the same `0660` root:docker socket and nothing else from `/run`), and it would close the gap for good, including Portainer's Git poll between runs. But it adds a drop-in on Docker's own unit, two socket paths to explain, a one-off restart of the socket unit and a Portainer recreate at rollout, and Portainer's internal compose using the new mount is untested. **Kept as the stronger option if the gap between runs ever matters.** |
+
+### The fix: (c1), detect the stale socket
+
+Before "Run the Portainer container", the `portainer` role now:
+
+1. looks up the container (`docker_container_info`, `no_log`: the inspect output holds the setup token);
+2. `stat`s the host's `/var/run/docker.sock`, and `/proc/<Portainer's pid>/root/var/run/docker.sock`, which is the copy Portainer sees in its own mount namespace. Both reads are skipped when the container doesn't exist or isn't running;
+3. compares **both the device and the inode** (`st_dev` and `st_ino`);
+4. runs "Restart Portainer: its Docker socket is stale" (`docker_container` with `restart: true`) only when they differ. In `--check` a `debug` task, "Report that --check would restart Portainer", reports `changed` instead, as WireGuard's report task does.
+
+Portainer is then restarted before `portainer_stacks` runs, and that role's "Wait for Portainer to answer" already covers the few seconds Portainer takes to start. Containers and stacks keep running. The mount is unchanged, so nothing changes in the security baseline's socket row. A new default, `portainer_docker_socket` (`/var/run/docker.sock`), feeds both the mount and the check. It's the same string, so the container isn't recreated.
+
+**What it doesn't cover:** between runs, after a Docker upgrade by hand, Portainer stays stale until `docker restart portainer` or the next `site.yml` ([README](../../README.md#maintenance)).
+
+### Tests on the test VM (19 Dec, evening)
+
+A throwaway probe playbook (not committed) printed the socket's device and inode on the host and inside Portainer, and the HTTP status of Portainer's Docker proxy (`GET /endpoints/<id>/docker/version`). Every task that held the token was `no_log`, and only status codes were printed. Before each downgrade, `apt-get install --simulate` (no sudo) planned only `docker-ce`, `docker-ce-cli` and `docker-ce-rootless-extras`, 29.10.2 → 29.10.1, with nothing removed or newly installed. I ran the downgrades with sudo from my own terminal.
+
+| Step | Code | Ansible | Host socket | Portainer's socket | Docker through Portainer |
+| --- | --- | --- | --- | --- | --- |
+| Baseline (29.10.2) | — | probe only | dev 29, inode 1926 | dev 29, inode 1926 | 200 |
+| After the downgrade to 29.10.1 | — | probe only | dev 29, inode 7954 | dev 29, inode 1926, `nlink=0` | **500** |
+| `site.yml` from `main` (`5b00aad`), upgrade to 29.10.2 | `main` | `ok=66 changed=1 failed=0 skipped=8`: only the apt task changed; "Create each missing stack" skipped every item | dev 29, inode 8063 | dev 29, inode 1926, `nlink=0` | **500: green run, Portainer still stale** |
+| Downgraded again, then `site.yml` from the branch (apt history: downgrade 20:38:32, upgrade 20:38:54 in the run) | branch | `ok=71 changed=2 failed=0 skipped=12`: the apt task and "Restart Portainer: its Docker socket is stale"; "Run the Portainer container" `ok` | dev 29, inode 8299 | dev 29, inode 8299, `nlink=1` | **200**, Portainer started 20:39:28 EST |
+| `site.yml` from the branch again | branch | `ok=70 changed=0 failed=0 skipped=13`; the restart skipped | | | |
+
+## A6: `portainer_stacks` in `--check`
+
+**The bug:** `uri` doesn't support check mode, so in `--check` the admin check was skipped, and the next task's `when: portainer_stacks_admin_check.status == 404` failed. A dry run couldn't get past `portainer_stacks` ([Week 12 build log](week-12.md#what-broke-and-how-i-fixed-it), item 13).
+
+**The fix:**
+
+- `check_mode: false` on the six read tasks: Wait for Portainer (`GET /system/status`), Check whether an admin exists (`GET /users/admin/check`), Log in (`POST /auth`, which only issues a token), Wait for the Docker environment (`GET /endpoints`), List Git sources and List existing stacks.
+- The three writes (admin, Git source, stacks) stay skipped in `--check`. A `debug` task reports "Would create stacks: …" as `changed` when stacks are missing.
+- If there's no admin yet, or no Git source, `--check` reports what it would create and stops the role (`meta: end_role`). Without that, the login or "Save the Git source ID" would fail. Neither applies on prod or the test VM today.
+
+**Test:** `site.yml --check --diff` from the branch against the test inventory: `ok=70 changed=1 failed=0 skipped=13`. Every read in `portainer_stacks` was `ok`, the three report tasks were skipped (nothing to create), and the play ran to the end through `backup` and `homelab_status`. The one `changed` is a false positive in `docker : Download Docker's GPG key` (below).
+
+## Still to do (A5 and A6)
+
+- **The prod rollout:** a `--check --diff` dry run first, then the real run, on a day with no other server change.
+
+## Open items from A5 and A6 (not fixed here)
+
+- **`homelab_status : Enable and start the status timer` fails in `--check` on a host without the unit.** The template tasks don't write `homelab-status.timer` in check mode, and ansible-core's `fail_if_missing()` fails in check mode too: "Could not find the requested service homelab-status.timer: host" (read in the ansible-core 2.21.6 source). Prod and the test VM already have the unit, so their dry runs aren't affected. A real `--check` on a host without it is unverified.
+- **`--check` on a new host stops early.** Check mode doesn't install Docker or create the Portainer container, so the `community.docker` tasks and `portainer_stacks : Build the Portainer API address` can't work there. A dry run is for a host that's already built.
+- **`docker : Download Docker's GPG key` reports `changed` in `--check`.** In check mode `get_url` sends a HEAD request and compares its empty body with the key on disk (ansible-core source), so a key that hasn't changed still shows `changed`. The real run reports `ok`. Why download.docker.com answered the HEAD with something other than a 304 is unverified. A `checksum:` on the task would avoid it.
+- **A My Day check for a stale Portainer socket:** compare the device and inode of the host's socket and Portainer's `/proc/<pid>/root/var/run/docker.sock`, as the role does, so a stale socket between runs shows as a CHECK in the paper. Not in this change.

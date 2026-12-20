@@ -16,9 +16,17 @@ All tasks are in `tasks/main.yml`, in this order:
 | Task | What it does |
 | --- | --- |
 | Create the Portainer data volume | Creates the named volume `portainer_volume_name`. Docker keeps it under `/var/lib/docker/volumes/`, and it survives the container being removed or recreated. |
+| Look up the Portainer container | `docker_container_info`, for the socket check. `no_log`, because the inspect output includes the setup token. |
+| Read the host's Docker socket | `stat` on `portainer_docker_socket`. Skipped when the container doesn't exist or isn't running. |
+| Read the Docker socket that Portainer sees | `stat` on `/proc/<Portainer's pid>/root` + `portainer_docker_socket`: the file in Portainer's own mount namespace. Skipped like the task above. |
+| Compare the two sockets | Sets `portainer_socket_stale` when the device or the inode differs. |
+| Restart Portainer: its Docker socket is stale | Only when they differ, and not in `--check`. Restarts the container (no recreate); the data volume, the stacks and their containers aren't touched. `no_log`, like the other container tasks. |
+| Report that --check would restart Portainer | In `--check` only, when they differ: reports `changed` instead of restarting. |
 | Run the Portainer container | Pulls `portainer_image` if it's missing and runs it as `portainer_container_name` on the `portainer_network` network. Publishes **no** ports, mounts the Docker socket and the data volume at `/data`, and sets the restart policy. Starts Portainer with `-H portainer_docker_endpoint` and sets `PORTAINER_SETUP_TOKEN` to `portainer_setup_token`. If any of these settings change, the module recreates the container; the data volume is kept. `no_log`, because the module's output includes the environment. |
 
 The role has no handlers: `community.docker.docker_container` recreates the container itself when its configuration changes.
+
+**The socket check (Week 13, A5).** A `docker-ce` upgrade restarts `docker.socket`, and systemd binds a new socket file with a new inode. With live restore Portainer keeps running, but its bind mount of the *file* still points at the old, unlinked socket, so every call it makes to Docker fails with HTTP 500 until it restarts. **This is silent when no stack is missing:** `portainer_stacks` only creates missing stacks, so the run stays green and only Portainer's Git-poll redeploys fail. The check above restarts Portainer in the same run, before `portainer_stacks`. It's all read-only, so it runs in `--check` too. After a Docker upgrade **by hand**, run `docker restart portainer` or `site.yml`. The cause, the options considered and the tests are in the [Week 13 build log](../../docs/build-log/week-13.md#a5-the-portainer-socket-gap).
 
 **No published ports.** Nginx Proxy Manager reaches Portainer as `portainer:9443` over the shared network, and the browser uses `https://portainer.home.arpa`. The task sets `published_ports: []` together with `comparisons: { published_ports: strict }`. The empty list alone isn't enough: by default the module only checks that the ports you list are published, and an empty list always passes, so a container that still published 9443 was reported `ok`.
 
@@ -35,6 +43,7 @@ All are in `defaults/main.yml` and can be overridden from `group_vars` or `host_
 | `portainer_restart_policy` | `unless-stopped` | Docker restart policy. The container comes back after a crash or reboot, but stays down if you stopped it by hand. |
 | `portainer_network` | `proxy` | Docker network shared with Nginx Proxy Manager. Created by the `docker` role, so it must match `docker_proxy_network`. |
 | `portainer_setup_token` | `""` | Custom one-time setup token for creating the first admin ([ADR 0006](../../docs/adr/0006-portainer-admin-setup-token.md)). Set it from Vault (`vault_portainer_setup_token`); `portainer_stacks_setup_token` must be the same value. Empty means Portainer makes a random one and prints it in its log. Ignored once an admin exists. |
+| `portainer_docker_socket` | `/var/run/docker.sock` | Host path of the Docker socket, bind-mounted at the same path in the container and used by the socket check. |
 | `portainer_docker_endpoint` | `"unix:///var/run/docker.sock"` | Docker address passed with `-H`. Portainer creates its environment (named `primary`) from it right after the admin is created; without `-H`, 2.45 creates none. Must match `portainer_stacks_docker_url`. |
 
 ## Example

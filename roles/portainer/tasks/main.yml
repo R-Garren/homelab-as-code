@@ -4,6 +4,67 @@
     name: "{{ portainer_volume_name }}"
     state: present
 
+# The Docker socket gap (A5, Week 13). A docker-ce upgrade restarts docker.socket,
+# and systemd binds a new socket file (new inode). With live-restore, Portainer keeps
+# running, and its file bind mount still points at the old socket that nothing listens
+# on, so every call it makes to Docker fails (HTTP 500) until it restarts. Compare the
+# socket's device and inode on the host and in Portainer's own mount namespace, and
+# restart Portainer only when they differ. Read-only, so it runs in --check too.
+- name: Look up the Portainer container
+  community.docker.docker_container_info:
+    name: "{{ portainer_container_name }}"
+  register: portainer_existing
+  no_log: true   # the inspect output includes the container's env, so the setup token
+
+- name: Read the host's Docker socket
+  ansible.builtin.stat:
+    path: "{{ portainer_docker_socket }}"
+    get_checksum: false
+    get_mime: false
+    get_attributes: false
+  register: portainer_socket_host
+  when:
+    - portainer_existing.exists
+    - portainer_existing.container.State.Running
+
+- name: Read the Docker socket that Portainer sees
+  ansible.builtin.stat:
+    path: "/proc/{{ portainer_existing.container.State.Pid }}/root{{ portainer_docker_socket }}"
+    get_checksum: false
+    get_mime: false
+    get_attributes: false
+  register: portainer_socket_container
+  when:
+    - portainer_existing.exists
+    - portainer_existing.container.State.Running
+
+- name: Compare the two sockets
+  ansible.builtin.set_fact:
+    portainer_socket_stale: >-
+      {{ (portainer_socket_host is not skipped)
+         and portainer_socket_host.stat.exists
+         and (not portainer_socket_container.stat.exists
+              or portainer_socket_host.stat.dev != portainer_socket_container.stat.dev
+              or portainer_socket_host.stat.inode != portainer_socket_container.stat.inode) }}
+
+- name: "Restart Portainer: its Docker socket is stale"
+  community.docker.docker_container:
+    name: "{{ portainer_container_name }}"
+    state: started
+    restart: true
+  when:
+    - portainer_socket_stale | bool
+    - not ansible_check_mode
+  no_log: true   # the module's output includes the container's env
+
+- name: Report that --check would restart Portainer
+  ansible.builtin.debug:
+    msg: "Would restart Portainer: its Docker socket is stale (device or inode differs from the host's)."
+  changed_when: true
+  when:
+    - portainer_socket_stale | bool
+    - ansible_check_mode
+
 # No published ports: NPM reaches Portainer as portainer:9443 over the proxy network.
 # An empty list alone is not enough: by default docker_container only checks that the
 # listed ports exist, so 'strict' makes it remove the old 9443.
@@ -23,7 +84,7 @@
       published_ports: strict
     volumes:
       - "{{ portainer_volume_name }}:/data"
-      - "/var/run/docker.sock:/var/run/docker.sock"
+      - "{{ portainer_docker_socket }}:{{ portainer_docker_socket }}"
     networks:
       - name: "{{ portainer_network }}"
   no_log: true

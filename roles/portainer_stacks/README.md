@@ -22,17 +22,24 @@ All tasks are in `tasks/main.yml`, in this order. The API calls run **on the ser
 | Build the Portainer API address | — | Takes the container's IP on `portainer_stacks_network`. |
 | Wait for Portainer to answer | `GET /system/status` | Retries until it returns 200 (up to 60 seconds). |
 | Check whether an admin exists | `GET /users/admin/check` | 204 means an admin exists, 404 means it doesn't. Both count as success. |
+| Report that --check would create the admin and everything after it | — | In `--check` only, when there's no admin: reports `changed`. |
+| Stop here in --check when there is no admin yet | — | `meta: end_role`: without an admin, the login can't work. |
 | Create the admin user (first run only) | `POST /users/admin/init` | Only when the check returned 404. Sends the setup token in the `X-Setup-Token` header and the credentials from Vault. Reports `changed`. |
 | Log in to the Portainer API | `POST /auth` | Gets a JWT. Never reports `changed`. |
 | Save the auth header for later calls | — | `Authorization: Bearer <jwt>`, kept in a fact. |
 | Wait for the Docker environment | `GET /endpoints` | Retries until an environment with URL `portainer_stacks_docker_url` exists. On a fresh install Portainer creates it (`primary`) just after the admin. |
 | Save the environment ID | — | Found by URL, not by name: `local` when it came from the browser setup, `primary` when it came from `-H`. |
 | List Git sources | `GET /gitops/sources` | |
+| Report that --check would create the Git source and every stack | — | In `--check` only, when the source is missing: reports `changed`. |
+| Stop here in --check when the Git source is missing | — | `meta: end_role`: the rest needs the source's ID. |
 | Create the Git source (first run only) | `POST /gitops/sources/git` | Only when no source is named `portainer_stacks_source_name`. Sets the URL and the polling interval. Returns 201. |
 | Save the Git source ID | — | From the new source, or from the list. |
 | List existing stacks | `GET /stacks` | |
 | Save the existing stack names | — | `map(attribute='Name')`. |
 | Create each missing stack | `POST /stacks/create/standalone/repository?endpointId=<id>` | One call per item in `portainer_stacks_list` whose name isn't taken, with `SourceID`, the branch, the compose path and the environment variables. Portainer clones the repo and starts the stack in the background. |
+| Report that --check would create stacks | — | In `--check` only, when stacks are missing: "Would create stacks: …", reported as `changed`. |
+
+**In `--check`:** `uri` doesn't support check mode, so the read calls (Wait for Portainer, the admin check, Log in, Wait for the Docker environment, List Git sources, List existing stacks) have `check_mode: false`. They change nothing; the login only issues a token. The three writes stay skipped, and the report tasks above say what a real run would create. A dry run needs a host where Portainer is already running: on a new host `--check` stops at "Build the Portainer API address" (Week 13 build log, open items).
 
 Every task that carries the password, the token or the JWT has `no_log: true`. Loop items show as `(censored due to no_log)` in the output. To debug a failing task, set `no_log: false` on that task only, for one run, and set it back.
 

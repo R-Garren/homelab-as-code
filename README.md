@@ -27,7 +27,7 @@
 | **74 min** | Production cutover from v1 to v2 with the household's internet up throughout: the gateway handed out addresses while the server was rebuilt |
 | **1 port** | Open to the internet: WireGuard on UDP 51820, which a port scan can't tell from a closed one |
 | **4 volumes** | Backed up every night at 02:30, kept for 7 days, restore tested |
-| **0 warnings** | `ansible-lint` with the strictest (`production`) profile, on every push and pull request |
+| **0 warnings** | `ansible-lint` with the strictest (`production`) profile, on every push and pull request. The news code, `paper.yaml` and every stack's compose file are checked too |
 
 ## What it runs
 
@@ -189,7 +189,7 @@ homelab-as-code/
 ├── inventories/    test (Hyper-V VM) and prod (ThinkPad), each with its own Vault
 ├── docs/           ADRs, runbooks, build logs, network docs, security baseline
 ├── scripts/hooks/  pre-commit check for unencrypted vault files
-└── .github/        CI: ansible-lint on every push and pull request
+└── .github/        CI: ansible-lint, plus the news code, paper.yaml and the stacks
 ```
 
 ## v1 → v2

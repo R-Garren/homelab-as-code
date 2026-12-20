@@ -1,6 +1,6 @@
 # Week 13: finish Pocket News, then the server cleanup
 
-**Date:** 19 Dec 2026 · **Status:** in progress. A4 done: the WireGuard revoke fix (PR #13) is tested on the test VM and on production since 19 Dec. A5 and A6 (the Portainer socket gap and `portainer_stacks` in `--check`) are fixed (PR #15), tested on the test VM, and on production since 19 Dec
+**Date:** 19 Dec 2026 · **Status:** in progress. A4 done: the WireGuard revoke fix (PR #13) is tested on the test VM and on production since 19 Dec. A5 and A6 (the Portainer socket gap and `portainer_stacks` in `--check`) are fixed (PR #15), tested on the test VM, and on production since 19 Dec. B1 (docs catch-up) merged (PR #16). B9 adds CI for the news code and the stacks (PR #17), no server change
 
 Part A finishes Pocket News (Week 12's open items); part B is the rest of the server cleanup, one change per day, test VM first. Pocket News' own Week 13 items so far (issue No. 3, the date-first title, the X4 on CrossInk 2.0.0) are recorded in the [Week 12 build log](week-12.md).
 
@@ -157,3 +157,42 @@ Portainer's `StartedAt` (07:30:35 UTC) is 02:30 EST: the nightly backup, which s
 - **`--check` on a new host stops early.** Check mode doesn't install Docker or create the Portainer container, so the `community.docker` tasks and `portainer_stacks : Build the Portainer API address` can't work there. A dry run is for a host that's already built.
 - **`docker : Download Docker's GPG key` reports `changed` in `--check`.** In check mode `get_url` sends a HEAD request and compares its empty body with the key on disk (ansible-core source), so a key that hasn't changed still shows `changed`. The real run reports `ok`. Why download.docker.com answered the HEAD with something other than a 304 is unverified. A `checksum:` on the task would avoid it.
 - **A My Day check for a stale Portainer socket:** compare the device and inode of the host's socket and Portainer's `/proc/<pid>/root/var/run/docker.sock`, as the role does, so a stale socket between runs shows as a CHECK in the paper. Not in this change. Lower priority since the rollout: the 02:30 backup re-binds the socket (above).
+
+## B9: CI for the news code and the stacks
+
+**Why:** CI ran only `ansible-lint`. About 2,600 lines of Python (`stacks/news/app/build.py` and `scheduler.py`, `roles/homelab_status/files/homelab-status.py`) and `paper.yaml` were never checked, and a push to `main` reaches the server within 5 minutes (Portainer's Git poll). A broken `paper.yaml` would stop the next morning's paper.
+
+**What CI does now:** a second job in [`lint.yml`](../../.github/workflows/lint.yml), `news code and stacks`, runs alongside `ansible-lint`. It needs no secret and installs nothing from PyPI.
+
+1. **In the news image's own base**, read from the `FROM` line of `stacks/news/Dockerfile` (`debian:trixie-…-slim`, pinned by digest), so a base bump in the Dockerfile moves CI with it. `apt-get` installs `python3`, `python3-yaml` and `python3-pyflakes` from Debian's signed archive. The repo is mounted read-only, and bytecode goes to `/tmp` (`PYTHONPYCACHEPREFIX`). Then:
+   - `py_compile` on the three scripts;
+   - `pyflakes` on the same three (undefined names, unused imports and the like): in the trixie package, 3.2.0-3;
+   - `build.py check` on `paper.yaml`. It imports only PyYAML at the top, so it runs without Calibre, feedparser, lxml or Pillow.
+2. **`py_compile` on `homelab-status.py` with Python 3.14**, the ThinkPad's version (`python3` 3.14.3 in Ubuntu 26.04), through `actions/setup-python`.
+3. **`docker compose config -q` on all four stacks**, with the runner's own compose. `dns` gets dummy values for the two variables it requires: `PIHOLE_PASSWORD: ci-dummy` and `HOMELAB_IP: 192.0.2.1`, an address reserved for documentation.
+
+**Options not chosen:**
+
+- **`setup-python` 3.13 and `pip install PyYAML`:** faster, but the patch versions would only be close, and PyYAML would come from PyPI.
+- **ruff:** one more tool from PyPI. pyflakes from Debian catches the undefined names that `py_compile` misses.
+
+**Tests (PR #17):**
+
+| Commit | What | `news code and stacks` |
+| --- | --- | --- |
+| `659f8ce` | The new job, on `main`'s code | **success** in 18 s: Python 3.13.5 in the base image, pyflakes 3.2.0 reported nothing, `paper.yaml OK: 5 sections, 27 feeds, up to 30 articles`; Python 3.14.11 for the status script; Docker Compose v5.1.3, all four stacks parse |
+| `40bce66` | Throwaway: Politics `max_articles: nine` in `paper.yaml` | **failure** at `build.py check`, exit code 1 |
+| `ea6be74` | Revert of `40bce66` (`stacks/` identical to `main` again) | **success** |
+
+`ansible-lint` passed on all three. Pushing the branch deployed nothing: Portainer tracks only `main`, and the squash merge leaves the two test commits out of it. Locally, before the PR, the same checks passed on `main`, and a YAML syntax error in a copy of `paper.yaml` also made `build.py check` exit 1.
+
+**Not covered:**
+
+- `main` has no branch protection, so a red CI doesn't block a merge. It only helps because I merge after green. Making the check required is a GitHub setting, not code, and isn't decided.
+- CI on a push to `main` runs after the merge, so it can't stop a deploy that's already on its way. The PR's run is the gate.
+- Whether the runner's compose parses files exactly as Portainer's does is unverified.
+- The news image itself isn't built in CI (it downloads all of Calibre). A broken `Dockerfile` would still only show on the server.
+
+### Open item from B9 (for A7)
+
+- **`build.py check` crashes on a non-integer `max_articles`.** With `max_articles: nine`, `check_paper` runs the Politics `% 3` check before the type check, and stops with a traceback (`TypeError: not all arguments converted during string formatting`) instead of an `ERROR` line. It still exits 1, so CI goes red (shown above), but the message doesn't say what's wrong. Check the type first.

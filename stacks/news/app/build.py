@@ -193,7 +193,7 @@ def clean_url(url):
     """Drop tracking parameters and fragments, so the same story isn't printed twice."""
     parts = urllib.parse.urlsplit(url.strip())
     query = [(k, v) for k, v in urllib.parse.parse_qsl(parts.query, keep_blank_values=True)
-             if not re.match(r"(utm_|at_|icid$|cmpid$|ref$|source$|ftag$|taid$)", k, re.I)]
+             if not re.match(r"(utm_|at_|icid$|cmpid$|source$|ftag$|taid$)", k, re.I)]
     return urllib.parse.urlunsplit((parts.scheme, parts.netloc.lower(), parts.path,
                                     urllib.parse.urlencode(query), ""))
 

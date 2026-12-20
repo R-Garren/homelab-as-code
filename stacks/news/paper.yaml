@@ -141,7 +141,7 @@ lead:
 
 sections:
   - name: Politics
-    max_articles: nine
+    max_articles: 9
     balance_by_allsides: true      # equal counts from Left/Lean Left, Center, Lean Right/Right
     feeds:
       - name: NPR Politics

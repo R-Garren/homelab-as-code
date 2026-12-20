@@ -189,7 +189,8 @@ homelab-as-code/
 ├── inventories/    test (Hyper-V VM) and prod (ThinkPad), each with its own Vault
 ├── docs/           ADRs, runbooks, build logs, network docs, security baseline
 ├── scripts/hooks/  pre-commit check for unencrypted vault files
-└── .github/        CI: ansible-lint, plus the news code, paper.yaml and the stacks
+├── tests/          unit tests for the news code, and the WireGuard peer comparison
+└── .github/        CI: ansible-lint, plus the news code, paper.yaml, the stacks and tests/
 ```
 
 ## v1 → v2

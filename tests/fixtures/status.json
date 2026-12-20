@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "generated": "2026-12-19T04:20:05-05:00",
+  "containers": [
+    {"name": "pihole", "state": "running", "health": "healthy", "restarts": 0, "started": "2026-12-19T09:01:10.000000000Z"},
+    {"name": "portainer", "state": "running", "health": null, "restarts": 0, "started": "2026-12-19T07:30:35.000000000Z"},
+    {"name": "wireguard", "state": "running", "health": null, "restarts": 0, "started": "2026-12-19T09:01:12.000000000Z"}
+  ],
+  "uptime": {"boot": "2026-12-19T04:00:35-05:00", "seconds": 1170},
+  "updates": {"reboot_required": false, "reboot_packages": [], "pending": 0, "security": 0, "source": "apt-check"},
+  "disks": [{"path": "/", "used_pct": 41.2, "free_gb": 80.5}],
+  "backup": {"expected": 4, "ran": "2026-12-19T02:30:00-05:00", "archives": 4, "journal": "finished", "result": "ok"},
+  "failed_units": [],
+  "pihole": {"queries": 12345, "blocked": 1235, "blocked_pct": 10.0},
+  "wireguard": {"peers": [{"name": "phone", "in_tunnel": true, "last_handshake": "2026-12-19T03:30:00-05:00"}], "unknown_peers": 0},
+  "certificate": {"host": "npm.example.test", "subject": "CN = npm.example.test", "not_after": "2027-12-23", "days_left": 369}
+}

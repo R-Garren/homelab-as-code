@@ -12,7 +12,7 @@ Writes the WireGuard server's config for the VPN stack in [`stacks/vpn/`](../../
 
 ## What it does
 
-All tasks are in `tasks/main.yml`, in this order:
+All tasks are in `tasks/main.yml`, in this order. The Compare task is in `tasks/compare_peers.yml`, imported statically at its place, so [`tests/wireguard_compare.yml`](../../tests/wireguard_compare.yml) runs the same task against 11 cases in CI:
 
 | Task | What it does |
 | --- | --- |

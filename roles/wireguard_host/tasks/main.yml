@@ -59,22 +59,9 @@
     - wireguard_host_container.exists
     - wireguard_host_container.container.State.Running
 
-# Sorted "public_key address" pairs on both sides, so order never counts as drift.
-# A live peer with no allowed IPs reads "<key> (none)" and simply doesn't match.
-- name: Compare the live peers with the inventory
-  ansible.builtin.set_fact:
-    wireguard_host_sync_needed: >-
-      {{ (wireguard_host_live is not skipped)
-         and (wireguard_host_conf is changed
-              or wireguard_host_live_pairs != wireguard_host_inventory_pairs) }}
-  vars:
-    wireguard_host_live_pairs: >-
-      {{ (wireguard_host_live.stdout | default('')).splitlines()
-         | map('split') | map('join', ' ') | select | sort }}
-    wireguard_host_inventory_pairs: >-
-      {{ wireguard_host_peers | map(attribute='public_key')
-         | zip(wireguard_host_peers | map(attribute='address'))
-         | map('join', ' ') | sort }}
+# Its own file, so tests/wireguard_compare.yml runs this same task.
+- name: Import the comparison of the live peers with the inventory
+  ansible.builtin.import_tasks: compare_peers.yml
 
 # Applies peer and key changes without dropping the tunnel. Address, port and
 # PostUp changes need a container restart instead (see the README).

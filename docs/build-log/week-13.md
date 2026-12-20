@@ -1,6 +1,6 @@
 # Week 13: finish Pocket News, then the server cleanup
 
-**Date:** 19 Dec 2026 · **Status:** in progress. A4 done: the WireGuard revoke fix (PR #13) is tested on the test VM and on production since 19 Dec. A5 and A6 (the Portainer socket gap and `portainer_stacks` in `--check`) are fixed (PR #15), tested on the test VM, and on production since 19 Dec. B1 (docs catch-up) merged (PR #16). B9 adds CI for the news code and the stacks (PR #17), no server change
+**Date:** 19 Dec 2026 · **Status:** in progress. A4 done: the WireGuard revoke fix (PR #13) is tested on the test VM and on production since 19 Dec. A5 and A6 (the Portainer socket gap and `portainer_stacks` in `--check`) are fixed (PR #15), tested on the test VM, and on production since 19 Dec. B1 (docs catch-up) merged (PR #16). B9 adds CI for the news code and the stacks (PR #17), no server change. B10 adds tests in `tests/` that CI runs, no server change
 
 Part A finishes Pocket News (Week 12's open items); part B is the rest of the server cleanup, one change per day, test VM first. Pocket News' own Week 13 items so far (issue No. 3, the date-first title, the X4 on CrossInk 2.0.0) are recorded in the [Week 12 build log](week-12.md).
 
@@ -188,7 +188,7 @@ Portainer's `StartedAt` (07:30:35 UTC) is 02:30 EST: the nightly backup, which s
 
 **Not covered:**
 
-- `main` has no branch protection, so a red CI doesn't block a merge. It only helps because I merge after green. Making the check required is a GitHub setting, not code, and isn't decided.
+- ~~`main` has no branch protection, so a red CI doesn't block a merge.~~ **Since 19 Dec, after PR #17:** a GitHub ruleset on `main` requires both checks, `ansible-lint` and `news code and stacks` (my setting, as I reported it).
 - CI on a push to `main` runs after the merge, so it can't stop a deploy that's already on its way. The PR's run is the gate.
 - Whether the runner's compose parses files exactly as Portainer's does is unverified.
 - The news image itself isn't built in CI (it downloads all of Calibre). A broken `Dockerfile` would still only show on the server.
@@ -196,3 +196,46 @@ Portainer's `StartedAt` (07:30:35 UTC) is 02:30 EST: the nightly backup, which s
 ### Open item from B9 (for A7)
 
 - **`build.py check` crashes on a non-integer `max_articles`.** With `max_articles: nine`, `check_paper` runs the Politics `% 3` check before the type check, and stops with a traceback (`TypeError: not all arguments converted during string formatting`) instead of an `ERROR` line. It still exits 1, so CI goes red (shown above), but the message doesn't say what's wrong. Check the type first.
+
+## B10: tests in the repo
+
+**Why:** the checks so far were throwaway scripts: A4's 11 WireGuard compare cases, Pocket News' "tested locally" runs and the DST slot check. Nothing re-ran them when the code changed.
+
+**What's new:** a [`tests/`](../../tests/README.md) folder that CI runs in both required jobs. No server change.
+
+| Test | What it covers | Job |
+| --- | --- | --- |
+| `test_scheduler.py` | `next_slot` around both DST changes in 2026 and 2027 (four slots each, local time and UTC offset), during the skipped and repeated hours, a slot at exactly "now", and that `paper.yaml`'s 04:30 and 05:00 exist exactly once on every day of 2026 and 2027 | news code and stacks |
+| `test_build_status.py` | `read_status`: OK, not configured, missing, broken JSON, no `generated`, wrong schema, no time zone, 3 h old, exactly 2 h, written in UTC, 1 h in the future, 5 min ahead (tolerated). `homelab_lines`: the healthy sample gives the nine expected lines, plus missing, `error` and `checked: false` sections, an odd value, and each CHECK: containers, reboot and security updates, the disk at 85%, the backup at 26 and 27 h and failed or missing, failed units, Pi-hole with no queries, unknown peers, the certificate at 30 and 29 days | news code and stacks |
+| `test_clean_url.py` | `clean_url`: the `utm_` and `at_` prefixes and the six exact names removed, `reference`, `sources` and `refresh` kept, fragment dropped, host lowercased, path case and blank values kept | news code and stacks |
+| `wireguard_compare.yml` | `wireguard_host`'s real Compare task against A4's 11 cases, including `(none)` and the container absent with and without a changed `wg0.conf` | ansible-lint |
+
+- **No wall clock and no machine time zone:** every test passes a fixed "now" (04:30 EST on 19 Dec 2026) with `ZoneInfo("America/New_York")`. All four functions already take `now` (or take no time), so no news code changed. Locally, the suite passed with `TZ` set to `America/New_York`, `UTC` and `Pacific/Kiritimati`.
+- **Temporary files** (only `read_status`'s test files) go under `/tmp` through `tempfile`. CI mounts the repo read-only.
+- **The status sample** ([`tests/fixtures/status.json`](../../tests/fixtures/status.json)) is made up, in the format `homelab-status.py` writes. No data comes from prod.
+- **The framework:** stdlib `unittest`, so CI installs nothing new except `tzdata` (the Dockerfile installs it too; `zoneinfo` needs it).
+
+**The wireguard_host change is a pure move:** "Compare the live peers with the inventory", with its comment, went word for word into `roles/wireguard_host/tasks/compare_peers.yml`, pulled in at the same place by a static `import_tasks` (named, as `ansible-lint`'s production profile requires). `site.yml --list-tasks` shows the same WireGuard task names in the same order as before. The test playbook imports the same file with made-up `wireguard_host_peers`, `wireguard_host_live` and `wireguard_host_conf`.
+
+**`pocket_news.recipe` in CI:** it's Python but not a `.py` file, so B9's globs missed it. It's now named in the `py_compile` and `pyflakes` steps, and `pyflakes` also checks `tests/*.py`. On `main`'s recipe, pyflakes 3.2.0 (the trixie version, in a local venv) reported nothing.
+
+**Local runs:** 41 unit tests OK (Python 3.12.3); the WireGuard playbook `ok=34 changed=0 failed=0`, all 11 cases as expected; `ansible-lint` production profile, 0 failures and 0 warnings in 85 files. Docker Desktop wasn't running, so the base-image step was first run in CI.
+
+**Tests (PR #18):**
+
+| Commit | What | `ansible-lint` | `news code and stacks` |
+| --- | --- | --- | --- |
+| `52e7b4f` | The change | success: 11 cases as expected, `ok=34 failed=0` | success: Python 3.13.5, pyflakes 3.2.0 reported nothing (recipe included), `paper.yaml OK`, **41 tests OK** |
+| `83ab9ae` | Throwaway: an undefined name at the end of `pocket_news.recipe` | success | **failure** at pyflakes: `pocket_news.recipe:190:18: undefined name` |
+| `467136e` | Revert | success | success |
+| `573b2fa` | Throwaway: `ref$` taken out of `clean_url`'s regex | success | **failure**: 2 of 41 tests (`ref=x` kept; the two-feeds story no longer matches) |
+| `9391440` | Revert | success | success |
+| `92416c0` | Throwaway: the Compare task's live pairs no longer sorted | **failure**: "equal lists, different order: sync needed is True, expected False" | success |
+| `66a6344` | Revert | success | success |
+
+After each revert, the tree was identical to `52e7b4f`. Pushing the branch deployed nothing: Portainer tracks only `main`, and `site.yml` wasn't run. The squash merge leaves the throwaway commits out of `main`.
+
+**Not covered:** `homelab-status.py`'s own section functions (they read the host: `/proc`, `docker`, `journalctl`, `openssl`), the EPUB build (needs Calibre), and the rest of `build.py`'s selection and post-processing. Candidates for later, not planned.
+
+**Prod:** no rollout needed. The role change is a pure move, so the next `site.yml` on prod runs the same tasks. A read-only `--check --diff` against prod is the way to confirm it (step 7 of the B10 prompt, run by me; not yet run).
+

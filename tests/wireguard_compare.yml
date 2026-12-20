@@ -1,0 +1,89 @@
+---
+# Runs wireguard_host's real "Compare the live peers with the inventory" task
+# (roles/wireguard_host/tasks/compare_peers.yml) against A4's 11 cases.
+# Local only: no host, no container, no secret. The keys are made up.
+#   ansible-playbook -i localhost, tests/wireguard_compare.yml
+- name: Test the WireGuard live-peer comparison
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    # "wg show wg0 allowed-ips" prints "<public key><TAB><addresses>" per peer.
+    key_a: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+    key_b: "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB="
+    key_c: "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC="
+    peers_ab:
+      - {name: phone, public_key: "{{ key_a }}", address: 10.13.13.2/32}
+      - {name: laptop, public_key: "{{ key_b }}", address: 10.13.13.3/32}
+    unchanged: {changed: false}
+    changed: {changed: true}
+    # Registered result of a task skipped because the container is absent or stopped.
+    absent: {skipped: true, changed: false}
+    wireguard_compare_cases:
+      - name: equal lists, same order
+        peers: "{{ peers_ab }}"
+        live: {stdout: "{{ key_a }}\t10.13.13.2/32\n{{ key_b }}\t10.13.13.3/32"}
+        conf: "{{ unchanged }}"
+        sync: false
+      - name: equal lists, different order
+        peers: "{{ peers_ab }}"
+        live: {stdout: "{{ key_b }}\t10.13.13.3/32\n{{ key_a }}\t10.13.13.2/32"}
+        conf: "{{ unchanged }}"
+        sync: false
+      - name: both empty
+        peers: []
+        live: {stdout: ""}
+        conf: "{{ unchanged }}"
+        sync: false
+      - name: extra whitespace and blank lines
+        peers: "{{ peers_ab }}"
+        live: {stdout: "\n{{ key_a }} \t  10.13.13.2/32  \n\n\t{{ key_b }}\t\t10.13.13.3/32\n"}
+        conf: "{{ unchanged }}"
+        sync: false
+      - name: a stale peer still live
+        peers: "{{ peers_ab }}"
+        live: {stdout: "{{ key_a }}\t10.13.13.2/32\n{{ key_b }}\t10.13.13.3/32\n{{ key_c }}\t10.13.13.99/32"}
+        conf: "{{ unchanged }}"
+        sync: true
+      - name: a peer missing live
+        peers: "{{ peers_ab }}"
+        live: {stdout: "{{ key_a }}\t10.13.13.2/32"}
+        conf: "{{ unchanged }}"
+        sync: true
+      - name: an address changed
+        peers: "{{ peers_ab }}"
+        live: {stdout: "{{ key_a }}\t10.13.13.2/32\n{{ key_b }}\t10.13.13.4/32"}
+        conf: "{{ unchanged }}"
+        sync: true
+      - name: a live peer with no allowed IPs, (none)
+        peers: "{{ peers_ab }}"
+        live: {stdout: "{{ key_a }}\t10.13.13.2/32\n{{ key_b }}\t(none)"}
+        conf: "{{ unchanged }}"
+        sync: true
+      - name: wg0.conf changed, lists equal
+        peers: "{{ peers_ab }}"
+        live: {stdout: "{{ key_a }}\t10.13.13.2/32\n{{ key_b }}\t10.13.13.3/32"}
+        conf: "{{ changed }}"
+        sync: true
+      - name: container absent, wg0.conf unchanged
+        peers: "{{ peers_ab }}"
+        live: "{{ absent }}"
+        conf: "{{ unchanged }}"
+        sync: false
+      - name: container absent, wg0.conf changed
+        peers: "{{ peers_ab }}"
+        live: "{{ absent }}"
+        conf: "{{ changed }}"
+        sync: false
+  tasks:
+    - name: Check that there are 11 cases
+      ansible.builtin.assert:
+        that: wireguard_compare_cases | length == 11
+        quiet: true
+
+    - name: Run each case
+      ansible.builtin.include_tasks: tasks/wireguard_compare_case.yml
+      loop: "{{ wireguard_compare_cases }}"
+      loop_control:
+        loop_var: wireguard_compare_case
+        label: "{{ wireguard_compare_case.name }}"

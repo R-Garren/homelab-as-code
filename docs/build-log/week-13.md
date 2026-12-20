@@ -221,5 +221,21 @@ Portainer's `StartedAt` (07:30:35 UTC) is 02:30 EST: the nightly backup, which s
 
 **Local runs:** 41 unit tests OK (Python 3.12.3); the WireGuard playbook `ok=34 changed=0 failed=0`, all 11 cases as expected; `ansible-lint` production profile, 0 failures and 0 warnings in 85 files. Docker Desktop wasn't running, so the base-image step was first run in CI.
 
-**CI (PR):** results to be added.
+**Tests (PR #18):**
+
+| Commit | What | `ansible-lint` | `news code and stacks` |
+| --- | --- | --- | --- |
+| `52e7b4f` | The change | success: 11 cases as expected, `ok=34 failed=0` | success: Python 3.13.5, pyflakes 3.2.0 reported nothing (recipe included), `paper.yaml OK`, **41 tests OK** |
+| `83ab9ae` | Throwaway: an undefined name at the end of `pocket_news.recipe` | success | **failure** at pyflakes: `pocket_news.recipe:190:18: undefined name` |
+| `467136e` | Revert | success | success |
+| `573b2fa` | Throwaway: `ref$` taken out of `clean_url`'s regex | success | **failure**: 2 of 41 tests (`ref=x` kept; the two-feeds story no longer matches) |
+| `9391440` | Revert | success | success |
+| `92416c0` | Throwaway: the Compare task's live pairs no longer sorted | **failure**: "equal lists, different order: sync needed is True, expected False" | success |
+| `66a6344` | Revert | success | success |
+
+After each revert, the tree was identical to `52e7b4f`. Pushing the branch deployed nothing: Portainer tracks only `main`, and `site.yml` wasn't run. The squash merge leaves the throwaway commits out of `main`.
+
+**Not covered:** `homelab-status.py`'s own section functions (they read the host: `/proc`, `docker`, `journalctl`, `openssl`), the EPUB build (needs Calibre), and the rest of `build.py`'s selection and post-processing. Candidates for later, not planned.
+
+**Prod:** no rollout needed. The role change is a pure move, so the next `site.yml` on prod runs the same tasks. A read-only `--check --diff` against prod is the way to confirm it (step 7 of the B10 prompt, run by me; not yet run).
 

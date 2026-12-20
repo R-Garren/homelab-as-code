@@ -31,7 +31,7 @@ How to look after the daily paper from [ADR 0010](../adr/0010-pocket-news.md) (a
    ```
 
    `plan` prints every section, the Politics balance, what was skipped as opinion or sponsored and why, and any feed that failed.
-4. Open a pull request. After the merge, Portainer rebuilds the image within 5 minutes; the next morning's paper uses it.
+4. Open a pull request. CI runs `build.py check` (and `py_compile` and `pyflakes` on the scripts) in the image's own Debian base; merge only when it's green. After the merge, Portainer rebuilds the image within 5 minutes; the next morning's paper uses it.
 
 ## Build an issue by hand
 

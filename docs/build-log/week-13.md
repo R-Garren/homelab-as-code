@@ -1,6 +1,6 @@
 # Week 13: finish Pocket News, then the server cleanup
 
-**Date:** 19 Dec 2026 · **Status:** in progress. A4 done: the WireGuard revoke fix (PR #13) is tested on the test VM and on production since 19 Dec. A5 and A6 (the Portainer socket gap and `portainer_stacks` in `--check`) are fixed (PR #15), tested on the test VM, and on production since 19 Dec. B1 (docs catch-up) merged (PR #16). B9 adds CI for the news code and the stacks (PR #17), no server change. B10 adds tests in `tests/` that CI runs, no server change
+**Date:** 19 Dec 2026 · **Status:** in progress. A4 done: the WireGuard revoke fix (PR #13) is tested on the test VM and on production since 19 Dec. A5 and A6 (the Portainer socket gap and `portainer_stacks` in `--check`) are fixed (PR #15), tested on the test VM, and on production since 19 Dec. B1 (docs catch-up) merged (PR #16). B9 adds CI for the news code and the stacks (PR #17), no server change. B10 adds tests in `tests/` that CI runs, no server change. A7 (Pocket News small items, 20 Dec) is tested on the test VM, not yet on production
 
 Part A finishes Pocket News (Week 12's open items); part B is the rest of the server cleanup, one change per day, test VM first. Pocket News' own Week 13 items so far (issue No. 3, the date-first title, the X4 on CrossInk 2.0.0) are recorded in the [Week 12 build log](week-12.md).
 
@@ -195,7 +195,7 @@ Portainer's `StartedAt` (07:30:35 UTC) is 02:30 EST: the nightly backup, which s
 
 ### Open item from B9 (for A7)
 
-- **`build.py check` crashes on a non-integer `max_articles`.** With `max_articles: nine`, `check_paper` runs the Politics `% 3` check before the type check, and stops with a traceback (`TypeError: not all arguments converted during string formatting`) instead of an `ERROR` line. It still exits 1, so CI goes red (shown above), but the message doesn't say what's wrong. Check the type first.
+- ~~**`build.py check` crashes on a non-integer `max_articles`.**~~ **Fixed in A7 (below).** With `max_articles: nine`, `check_paper` runs the Politics `% 3` check before the type check, and stops with a traceback (`TypeError: not all arguments converted during string formatting`) instead of an `ERROR` line. It still exits 1, so CI goes red (shown above), but the message doesn't say what's wrong. Check the type first.
 
 ## B10: tests in the repo
 
@@ -239,3 +239,59 @@ After each revert, the tree was identical to `52e7b4f`. Pushing the branch deplo
 
 **Prod:** no rollout needed. The role change is a pure move, so the next `site.yml` on prod runs the same tasks. A read-only `--check --diff` against prod is the way to confirm it (step 7 of the B10 prompt, run by me; not yet run).
 
+## A7: Pocket News small items
+
+Branch `news-a7-small-items`, 20 Dec. News code only (`stacks/news/app/`), no change to `paper.yaml`. It reaches the server through Portainer's Git poll after the merge: merge in the daytime, away from 02:30, 04:00, 04:20 and 04:30, on a day with no other server change.
+
+### A stuck build left a process behind
+
+**The bug:** at 25 minutes `scheduler.py` stopped `build.py` (`subprocess.run(timeout=…)`), but not its children. On the test VM, a build's process tree is `build.py` → `ebook-convert` → `calibre-parallel --pipe-worker … safe_atexit` (`docker top`, 20 Dec). The Calibre processes kept running, the build lock was released (the lock file isn't inherited by the child), so the 05:00 retry could start beside them, and the work folder in the 512 MB `/tmp` was never deleted (the build's own clean-up runs in a `finally` that a kill skips).
+
+**The fix:**
+
+- The scheduler starts `build.py` in its own process group (`start_new_session=True`). At the limit it sends SIGTERM to the whole group, waits 10 s, sends SIGKILL to the group, and deletes the build's `build-*` folders in `/tmp/pocket-news`.
+- `ebook-convert` gets `CALIBRE_TEMP_DIR` inside the build's work folder, so Calibre's temporary files leave with it instead of piling up in `/tmp`.
+- `build.py` deletes any `build-*` folder left by a stopped build (or a container restart) right after it takes the build lock, so only when no other build runs.
+
+### The timeouts didn't add up
+
+**Before:** each Calibre pass could take 20 minutes (`run_calibre`), up to three passes, inside a 25-minute build. Three slow passes couldn't finish, and a second or third pass that hit the scheduler's limit lost the paper even though pass 1 had produced a book (each pass deleted the previous pass's EPUB).
+
+**Now (option T1, approved):** one set of limits in `build.py`, which the scheduler imports: `BUILD_LIMIT` 25 min, passes end `FINISH_RESERVE` 3 min before it (post-processing, `verify` and the library), `PASS_LIMIT` 10 min per pass, and no pass starts with less than `MIN_PASS` 2 min left. Each pass has its own folder (`pass1/`, `pass2/`, …), so a later pass that can't start or finish in time publishes the last good pass without its missing articles, as pass 3 already did. Only a first pass that fails stops the paper. A normal pass takes 10–25 s (test VM, 20 Dec), so the limits only catch a hung pass. Option T2 (a fixed 7 minutes per pass) was simpler but still lost the paper on a late timeout.
+
+### The cover kept a lead headline that failed
+
+The cover was drawn before each pass. A lead that failed on pass 1 or 2 was replaced on the next pass, but one that failed on pass 3 left the book with its headline still on the cover. The build now draws the cover again from the final article list (after the last pass and the rebalance) and puts it in place of Calibre's cover image (`postprocess_epub(cover=…)`, report key `cover_redrawn`). A lead that failed leaves the cover with **no headline** (approved): the masthead, date, edition line and the section list only. The section list comes from the final list too, so a section that emptied leaves it.
+
+### `build.py check` and bad numbers
+
+From B9: `max_articles: nine` stopped `check` with a `TypeError` traceback. `keep_issues: seven` crashed the same way (`int("seven")`), and `true` passed as a number for both (a bool is an int in Python). Both must now be whole numbers, and a bad value gives one `ERROR` line and exit 1: `ERROR section Politics: max_articles must be a positive whole number`, `ERROR keep_issues must be a whole number, at least 1`. `keep_issues: "7"` (a quoted number) is now refused too; `paper.yaml` has `7`.
+
+### `legacy_issue_title()` removed
+
+Removed now, as decided 19 Dec, without waiting for 26 Dec. The same-day match is a small function, `same_day_issues`, that compares the exact title. The only effect: a `build --force --date` for a day before 19 Dec would add a second issue for that day instead of replacing it. Nobody does that, and the old-title issues (12–18 Dec) leave the 7-issue library on their own by the 25 Dec build. Nothing to delete by hand.
+
+### Kotaku and The Hill
+
+- **Kotaku: kept** (my decision, 20 Dec). Its pages refuse Calibre from the test VM: in test build (a) below, each of the three passes picked one Kotaku article and each failed (the feed itself was fine, 20 items), so the paper went out with 29 articles. A probe from WSL (not the build's user agents) also got 403 on three Kotaku pages. On prod, 19 Dec: two Kotaku pages failed and were replaced on the next pass ([Week 12 log](week-12.md)). 20 Dec 04:30 on prod (one read-only `ssh` call): one pass, no failed page, Kotaku's feed ok (20 items); whether a Kotaku article was in that paper is unverified. Prod's `docker logs` start at the container's last restart, so older mornings weren't in it. The WSL probe's alternatives (Eurogamer, PC Gamer) are noted for a later look.
+- **The Hill: still watching.** 20 Dec on prod: feed ok (15 items), no failed page; none on 18 or 19 Dec either (Week 12 log).
+
+### Tests
+
+**Unit tests** (`tests/`, run by CI in the news image's Debian base): 70 in all, 29 new.
+
+| File | New tests |
+| --- | --- |
+| `test_scheduler.py` | `run_build` with a fake build (`sh` starting a `sleep` child): a normal exit keeps its code; a stuck build returns 1, its child is gone and its `build-*` folder deleted; a child that ignores SIGTERM is killed; the build gets its own process group; the limits agree (passes end before the scheduler's limit, which ends before the 05:00 retry) |
+| `test_build_check.py` (new) | `max_articles` as `"nine"`, `None`, `true`, `9.0`, a list, missing, `0`, `-3`, `10` in a balanced section; `keep_issues` as `"seven"`, `None`, `true`, `0`, `7.5`, `"7"`, missing; `build.py check` prints one `ERROR` line and exits 1; the real `paper.yaml` passes |
+| `test_build_issue.py` (new) | `pass_timeout` (a normal morning, less left than a pass, too little to start, three slow passes fit); `same_day_issues` (an old-title issue on the same day doesn't match); `remove_work_folders` (only `build-*` folders go); the cover: the lead's headline and outlet are drawn, a lead dropped on the last pass leaves only the masthead and section list, an emptied section leaves the footer; `replace_cover` in a small EPUB, and a book with no cover |
+
+- **CI installs `python3-pil` and `python3-lxml`** too, the image's own packages, for the cover tests, and sets `PN_TESTS_REQUIRE_IMAGING=1` so they fail there instead of being skipped. In WSL (no Pillow) they're skipped; they passed locally in a scratch venv with PyPI's Pillow and lxml.
+- **Red checks, locally:** with `os.kill` in place of `os.killpg`, the two stuck-build tests failed; with the old `% 3` check back, five `check` tests failed (four with the traceback).
+
+**On the test VM** (20 Dec, a throwaway image `pocket-news-test:news-a7` from this branch's commit, one-off containers with the stack's settings: read-only root, 512 MB tmpfs `/tmp`, `cap_drop: ALL`, `no-new-privileges`, the status folder read-only; the `news` stack untouched):
+
+- **(a) A normal test build** (`build --no-library --out`): exit 0 in 58 s; `ebook-convert` started 12 s in, passes of 23, 11 and 11 s (one Kotaku page failed on each). `verify`: "OK: every check passed", `2026-12-20 Sunday`, 29 articles, Politics 3/3/3, My Day page 2, a 480×800 baseline cover, no fonts. That the `post-processing` report said `cover_redrawn: True` wasn't seen (my log filter cut the line); the replacement is covered by the unit tests.
+- **(b1) A stuck build:** `scheduler.run_build(..., limit=20)` stopped it during pass 2's `ebook-convert`. Two seconds later only `tini`, `sh` and the listing ran in the container (no `build.py`, `ebook-convert` or `calibre-parallel`), and `/tmp` held only `calibre-config` and `pocket-news/build.lock`.
+- **(b2) A pass timeout** (`PASS_LIMIT` patched to 5 s): `build failed: ebook-convert was stopped after 5 s` (pass 1, so nothing to fall back to). `run_calibre` kills only `ebook-convert`; three seconds after the build ended, Calibre's `calibre-parallel` worker was gone too, so it exits on its own and `run_calibre` needs no group of its own.
+- **Clean-up:** `/tmp/pn-test` and the images `pocket-news-test:news-a7` and `pocket-news-test:news-week13-checks` (a leftover from 19 Dec) deleted. No `site.yml` run, no change to the VM's stacks.

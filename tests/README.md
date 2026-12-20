@@ -4,18 +4,20 @@ Small tests for the code the server runs unattended. CI runs all of them on ever
 
 | File | What it tests | CI job |
 | --- | --- | --- |
-| [`test_scheduler.py`](test_scheduler.py) | `scheduler.next_slot` across both daylight-saving changes (2026 and 2027), and that `paper.yaml`'s times are never skipped or repeated by one | news code and stacks |
+| [`test_scheduler.py`](test_scheduler.py) | `scheduler.next_slot` across both daylight-saving changes (2026 and 2027), and that `paper.yaml`'s times are never skipped or repeated by one. `scheduler.run_build` with a fake build (`sh` starting a `sleep` child): a stuck build is stopped with its whole process group, even a child that ignores SIGTERM, and its work folders are removed; the time limits agree | news code and stacks |
+| [`test_build_check.py`](test_build_check.py) | `build.check_paper` and `build.py check`: a `max_articles` or `keep_issues` that isn't a whole number is an `ERROR` line and exit 1, never a traceback | news code and stacks |
+| [`test_build_issue.py`](test_build_issue.py) | One build: the time each Calibre pass gets (`pass_timeout`), the same-day match (`same_day_issues`, exact title only), stale work folders (`remove_work_folders`), and the cover drawn from the final article list (`make_cover` without a lead that failed, `replace_cover`) | news code and stacks |
 | [`test_build_status.py`](test_build_status.py) | My Day: `build.read_status` (missing, broken, wrong schema, no time zone, too old, from the future) and `build.homelab_lines` with a made-up [`status.json`](fixtures/status.json) (missing, `error` and turned-off sections, and every CHECK threshold) | news code and stacks |
 | [`test_clean_url.py`](test_clean_url.py) | `build.clean_url`: tracking parameters and fragments removed | news code and stacks |
 | [`wireguard_compare.yml`](wireguard_compare.yml) | `wireguard_host`'s real "Compare the live peers with the inventory" task ([`compare_peers.yml`](../roles/wireguard_host/tasks/compare_peers.yml)) against 11 cases | ansible-lint |
 
-The Python tests use only the standard library's `unittest` and PyYAML. In CI they run in the news image's own Debian base, with its Python and PyYAML.
+The Python tests use the standard library's `unittest` and the news image's own Debian packages: PyYAML, and for the cover tests Pillow and lxml (`python3-pil`, `python3-lxml`). In CI they run in the news image's own Debian base, with those packages. Without Pillow or lxml, the cover tests are skipped (in WSL, for example); CI sets `PN_TESTS_REQUIRE_IMAGING=1`, so there they fail instead.
 
 ## Rules for the tests
 
 - **No wall clock, no machine time zone.** Every test passes its own "now" (`NOW` in [`newsapp.py`](newsapp.py), 04:30 EST on 19 Dec 2026) and uses `ZoneInfo("America/New_York")`. They pass with any `TZ`.
 - **Temporary files only under `/tmp`** (`tempfile`). CI mounts the repo read-only.
-- **No network, no Calibre, no server, no secret.** The WireGuard keys and the status file are made up.
+- **No network, no Calibre, no server, no secret.** The WireGuard keys and the status file are made up. The fake builds are `sh` and `sleep`, stopped within seconds.
 
 ## Running them locally
 

@@ -28,7 +28,7 @@ sys.path.insert(0, APP_DIR)
 import build  # noqa: E402  (same folder)
 
 PORT = os.environ.get("POCKET_NEWS_PORT", "8080")
-BUILD_TIMEOUT = 25 * 60     # a stuck 04:30 build is stopped before the 05:00 retry
+STOP_GRACE = 10             # seconds between SIGTERM and SIGKILL for a stuck build
 
 
 def log(msg):
@@ -65,15 +65,39 @@ def built_today(tz):
     return state.get("last_success") == dt.datetime.now(tz).date().isoformat()
 
 
-def run_build():
+def stop_group(proc, grace=STOP_GRACE):
+    """Stop a process and everything it started (its process group): SIGTERM, then SIGKILL.
+
+    The build runs ebook-convert as a child; killing build.py alone would leave that running,
+    holding on to /tmp and overlapping the retry."""
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(proc.pid, sig)
+        except ProcessLookupError:      # the whole group is gone
+            break
+        try:
+            proc.wait(timeout=grace)
+        except subprocess.TimeoutExpired:
+            pass
+    proc.wait()
+
+
+def run_build(cmd=None, limit=build.BUILD_LIMIT, grace=STOP_GRACE, work_root=build.WORK_ROOT):
+    """Run one build in its own process group; stop the group if it takes longer than `limit`
+    seconds (the 04:30 build ends before the 05:00 retry). Returns the exit code, 1 if stopped."""
+    cmd = cmd or [sys.executable, os.path.join(APP_DIR, "build.py"), "build"]
     log("starting the build")
+    proc = subprocess.Popen(cmd, start_new_session=True)
     try:
-        res = subprocess.run([sys.executable, os.path.join(APP_DIR, "build.py"), "build"],
-                             timeout=BUILD_TIMEOUT)
-        log(f"build finished with exit code {res.returncode}")
-        return res.returncode
+        code = proc.wait(timeout=limit)
+        log(f"build finished with exit code {code}")
+        return code
     except subprocess.TimeoutExpired:
-        log(f"build stopped after {BUILD_TIMEOUT // 60} minutes")
+        log(f"build stopped after {limit / 60:g} minutes; stopping its processes")
+        stop_group(proc, grace)
+        removed = build.remove_work_folders(work_root)
+        if removed:
+            log(f"removed the stopped build's work folder(s): {', '.join(removed)}")
         return 1
 
 

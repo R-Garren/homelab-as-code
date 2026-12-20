@@ -45,3 +45,61 @@ jobs:
 
       - name: Run ansible-lint
         run: ansible-lint
+
+  # A push to main reaches the server within 5 minutes (Portainer's Git poll),
+  # so a broken paper.yaml or news script would stop the next morning's paper.
+  # Nothing here needs a secret, and nothing comes from PyPI.
+  news-and-stacks:
+    name: news code and stacks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+
+      # The news image's own base (the FROM line of its Dockerfile, pinned by
+      # digest), so the Python and PyYAML are the ones Portainer builds with.
+      # Packages come from Debian's signed archive. The repo is mounted
+      # read-only; bytecode goes to /tmp.
+      - name: Check the news code in the news image's Debian base
+        run: |
+          base=$(sed -n 's/^FROM //p' stacks/news/Dockerfile)
+          test "$(printf '%s\n' "$base" | grep -c .)" -eq 1
+          echo "Base image: $base"
+          docker run --rm -v "$PWD:/repo:ro" -w /repo \
+            -e PYTHONPYCACHEPREFIX=/tmp/pycache "$base" sh -euc '
+              apt-get update -qq
+              apt-get install -y -qq --no-install-recommends python3 python3-yaml python3-pyflakes > /dev/null
+              python3 --version
+              echo "== py_compile"
+              python3 -m py_compile stacks/news/app/*.py roles/homelab_status/files/homelab-status.py
+              echo "== pyflakes $(python3 -m pyflakes --version)"
+              python3 -m pyflakes stacks/news/app/*.py roles/homelab_status/files/homelab-status.py
+              echo "== build.py check"
+              python3 stacks/news/app/build.py check
+            '
+
+      # homelab-status.py runs on the ThinkPad (Ubuntu 26.04, Python 3.14).
+      - name: Set up the host's Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+
+      - name: Compile the status script with the host's Python
+        env:
+          PYTHONPYCACHEPREFIX: ${{ runner.temp }}/pycache
+        run: |
+          python --version
+          python -m py_compile roles/homelab_status/files/homelab-status.py
+
+      # Dummy values for the two variables the dns stack requires.
+      # 192.0.2.1 is TEST-NET-1, an address reserved for documentation.
+      - name: Check every stack's compose file
+        env:
+          PIHOLE_PASSWORD: ci-dummy
+          HOMELAB_IP: 192.0.2.1
+        run: |
+          docker compose version
+          for f in stacks/*/compose.yaml; do
+            echo "== $f"
+            docker compose -f "$f" config -q
+          done

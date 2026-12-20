@@ -10,7 +10,7 @@
   vars:
     wireguard_host_live_pairs: >-
       {{ (wireguard_host_live.stdout | default('')).splitlines()
-         | map('split') | map('join', ' ') | select | list }}
+         | map('split') | map('join', ' ') | select | sort }}
     wireguard_host_inventory_pairs: >-
       {{ wireguard_host_peers | map(attribute='public_key')
          | zip(wireguard_host_peers | map(attribute='address'))

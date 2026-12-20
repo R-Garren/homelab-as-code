@@ -27,6 +27,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import urllib.parse
 import urllib.request
 import zipfile
@@ -68,6 +69,16 @@ MIN_IMAGE_SIDE = 100   # smaller images are tracking pixels and icons
 JPEG_QUALITY = 80
 NWS_API = "https://api.weather.gov"
 
+# Time limits. A normal Calibre pass takes under a minute; these only catch a hung one.
+# The scheduler stops the whole build (its process group) after BUILD_LIMIT, before the
+# 05:00 retry. The build keeps inside it on its own: passes end FINISH_RESERVE before the
+# limit, so post-processing, verify and the library still have time.
+BUILD_LIMIT = 25 * 60
+FINISH_RESERVE = 3 * 60
+PASS_LIMIT = 10 * 60      # one Calibre pass at most
+MIN_PASS = 2 * 60         # no new pass is started with less time than this left
+WORK_ROOT = "/tmp/pocket-news"
+
 
 def log(msg):
     print(f"[pocket-news] {msg}", flush=True)
@@ -91,6 +102,11 @@ def all_feeds(paper):
             yield section["name"], feed
 
 
+def whole_number(v):
+    """An int, but not a bool (YAML's true is an int in Python)."""
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
 def check_paper(paper):
     """Return a list of problems; empty means paper.yaml is usable."""
     errors = []
@@ -112,7 +128,8 @@ def check_paper(paper):
     for key in ("time", "retry"):
         need(re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", str(sched.get(key, ""))),
              f"schedule.{key} must be HH:MM")
-    need(int(paper.get("keep_issues", 0)) >= 1, "keep_issues must be at least 1")
+    need(whole_number(paper.get("keep_issues")) and paper["keep_issues"] >= 1,
+         "keep_issues must be a whole number, at least 1")
     for kind in ("url_patterns", "title_patterns"):
         for pat in paper.get("skip", {}).get(kind, []):
             try:
@@ -124,11 +141,12 @@ def check_paper(paper):
     need(names, "sections is empty")
     need(len(names) == len(set(names)), "section names must be unique")
     for s in paper.get("sections", []):
-        need(isinstance(s.get("max_articles"), int) and s["max_articles"] > 0,
-             f"section {s.get('name')}: max_articles must be a positive number")
+        count_ok = whole_number(s.get("max_articles")) and s["max_articles"] > 0
+        need(count_ok, f"section {s.get('name')}: max_articles must be a positive whole number")
         need(s.get("feeds"), f"section {s.get('name')}: feeds is empty")
         if s.get("balance_by_allsides"):
-            need(s.get("max_articles", 0) % 3 == 0,
+            # Only a number can be checked for this; anything else has its error above.
+            need(not count_ok or s["max_articles"] % 3 == 0,
                  f"section {s.get('name')}: max_articles must divide by 3 to balance it")
             for feed in s.get("feeds", []):
                 rating = feed.get("allsides", {}).get("rating")
@@ -464,14 +482,6 @@ def issue_title(paper, date):
     "2026-12-19 Saturday - Pocket News.epub": the newest is easy to spot, and names sort by date.
     The author, publisher and series stay paper["name"]."""
     return f"{date.isoformat()} {date.strftime('%A')}"
-
-
-def legacy_issue_title(paper, date):
-    """The title issues had before 19 Dec 2026 ("Pocket News — Saturday, 19 December 2026").
-    Only for the switch-over week: a --force rebuild of a day whose issue still has the old
-    title must replace it, not add a second issue. Remove once the old-style issues have aged
-    out of the library (keep_issues: about 26 Dec 2026)."""
-    return f"{paper['name']} — {date.strftime('%A')}, {date.day} {date.strftime('%B %Y')}"
 
 
 def edition_text(paper, date, issue):
@@ -1216,6 +1226,24 @@ def remove_pages(book, paths):
     return len(paths)
 
 
+def cover_image_paths(book):
+    """The cover image(s) the OPF metadata names (<meta name="cover">): the X4's sleep screen."""
+    paths = set()
+    for meta in book.opf.findall(".//opf:meta[@name='cover']", NS):
+        it = book.item_by_id(meta.get("content"))
+        if it is not None:
+            paths.add(book.full(it.get("href")))
+    return paths
+
+
+def replace_cover(book, jpeg):
+    """Put new JPEG bytes in place of the cover image. Returns False if the book has none."""
+    paths = [p for p in cover_image_paths(book) if p in book.files]
+    for p in paths:
+        book.files[p] = jpeg
+    return bool(paths)
+
+
 def cover_pages(book):
     """The pages the guide names as cover or title page (Calibre's titlepage.xhtml)."""
     return {book.full(r.get("href", "").split("#")[0])
@@ -1330,11 +1358,12 @@ def remove_articles(book, urls):
 
 
 def postprocess_epub(path, banners, single_sections, max_images, final_plan=None,
-                     remove_urls=frozenset(), notes=None):
+                     remove_urls=frozenset(), notes=None, cover=None):
     """Images, fonts, page order and section banners. Returns a short report.
 
     final_plan is the article list after the last pass (and after balancing); remove_urls are
-    articles that were downloaded but trimmed to keep a section balanced."""
+    articles that were downloaded but trimmed to keep a section balanced. cover (JPEG bytes),
+    if given, replaces the cover image."""
     book = Epub(path)
     etree = book.etree
     report = {"images_kept": 0, "images_dropped_small": 0, "images_dropped_extra": 0,
@@ -1384,11 +1413,9 @@ def postprocess_epub(path, banners, single_sections, max_images, final_plan=None
         pages = [p for _, p in book.spine_paths()]
 
     # 3. Article images: drop small ones, keep at most max_images per page.
-    cover_paths = set()
-    for meta in book.opf.findall(".//opf:meta[@name='cover']", NS):
-        it = book.item_by_id(meta.get("content"))
-        if it is not None:
-            cover_paths.add(book.full(it.get("href")))
+    cover_paths = cover_image_paths(book)
+    if cover is not None:
+        report["cover_redrawn"] = replace_cover(book, cover)
     used = {}
     for p in pages:
         root = book.xml(p)
@@ -1981,8 +2008,12 @@ def calibre_failures(stdout, max_lines=40):
     return out
 
 
-def run_calibre(paper, plan, date, issue, title, work):
-    """plan -> EPUB with ebook-convert and the recipe. Returns the EPUB's path."""
+def run_calibre(paper, plan, date, issue, title, work, timeout=PASS_LIMIT):
+    """plan -> EPUB with ebook-convert and the recipe. Returns the EPUB's path.
+
+    Each pass gets its own `work` folder, so an earlier pass's EPUB survives a later one.
+    Calibre's temporary files go there too, and leave with the build's work folder.
+    Raises subprocess.TimeoutExpired if ebook-convert takes longer than `timeout` seconds."""
     plan_path = os.path.join(work, "plan.json")
     with open(plan_path, "w", encoding="utf-8") as f:
         json.dump(recipe_plan(paper, plan), f)
@@ -1992,7 +2023,10 @@ def run_calibre(paper, plan, date, issue, title, work):
     out = os.path.join(work, file_name(paper, date))
     if os.path.exists(out):
         os.remove(out)
-    env = dict(os.environ, POCKET_NEWS_PLAN=plan_path, POCKET_NEWS_STYLE=STYLE)
+    calibre_tmp = os.path.join(work, "calibre-tmp")
+    os.makedirs(calibre_tmp, exist_ok=True)
+    env = dict(os.environ, POCKET_NEWS_PLAN=plan_path, POCKET_NEWS_STYLE=STYLE,
+               CALIBRE_TEMP_DIR=calibre_tmp)
     cmd = ["ebook-convert", RECIPE, out,
            "--title", title, "--authors", paper["name"], "--publisher", paper["name"],
            "--series", paper["name"], "--series-index", str(issue),
@@ -2001,7 +2035,7 @@ def run_calibre(paper, plan, date, issue, title, work):
            "--output-profile", "generic_eink",
            "--verbose"]   # Calibre logs each failed article's traceback at debug level only
     log("running ebook-convert")
-    res = subprocess.run(cmd, env=env, timeout=1200, capture_output=True, text=True)
+    res = subprocess.run(cmd, env=env, timeout=timeout, capture_output=True, text=True)
     sys.stdout.write("".join(line + "\n" for line in calibre_failures(res.stdout))[-20000:])
     if res.returncode != 0 or not os.path.exists(out):
         log(f"ebook-convert failed ({res.returncode}): {res.stderr.strip()[-1500:]}")
@@ -2018,6 +2052,32 @@ def printed_links(path):
         for a in root.xpath('//x:p[contains(@class, "pn-source-link")]/x:a', namespaces=NS):
             links.add(link_from_text("".join(a.itertext())))
     return links
+
+
+def pass_timeout(deadline, now):
+    """Seconds the next Calibre pass may take, or None when there's no time to start one.
+    `deadline` and `now` are time.monotonic() values."""
+    left = deadline - now
+    if left < MIN_PASS:
+        return None
+    return min(PASS_LIMIT, left)
+
+
+def same_day_issues(existing, title):
+    """The library's issues with this issue's title (the title is the date and weekday)."""
+    return [b for b in existing if b.get("title") == title]
+
+
+def remove_work_folders(root=WORK_ROOT):
+    """Delete build work folders a stopped build left behind (a killed build skips its own
+    clean-up). Only call it holding the build lock, or after the build's processes are gone."""
+    try:
+        names = sorted(n for n in os.listdir(root) if n.startswith("build-"))
+    except FileNotFoundError:
+        return []
+    for name in names:
+        shutil.rmtree(os.path.join(root, name), ignore_errors=True)
+    return names
 
 
 def cmd_check(args):
@@ -2069,22 +2129,25 @@ def cmd_build(args):
         for e in errors:
             log(f"ERROR {e}")
         return 1
+    # Calibre passes stop here; the rest of BUILD_LIMIT is for finishing (see BUILD_LIMIT).
+    deadline = time.monotonic() + BUILD_LIMIT - FINISH_RESERVE
     date = dt.date.fromisoformat(args.date) if args.date else today(paper)
     title = issue_title(paper, date)
 
-    os.makedirs("/tmp/pocket-news", exist_ok=True)
-    with open("/tmp/pocket-news/build.lock", "w") as lock:
+    os.makedirs(WORK_ROOT, exist_ok=True)
+    with open(os.path.join(WORK_ROOT, "build.lock"), "w") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             log("another build is running; not starting a second one")
             return 1
+        stale = remove_work_folders()
+        if stale:
+            log(f"removed {len(stale)} work folder(s) left by a stopped build: {', '.join(stale)}")
 
         state = read_state()
         existing = library_issues(paper["name"]) if args.library else []
-        # The same date only, in either title format (legacy_issue_title: switch-over week).
-        same_day = [b for b in existing
-                    if b.get("title") in (title, legacy_issue_title(paper, date))]
+        same_day = same_day_issues(existing, title)
         if same_day and not args.force:
             log(f"{title} is already in the library; use --force to rebuild it")
             return 0
@@ -2096,7 +2159,7 @@ def cmd_build(args):
 
         log(f"building {title}, issue {issue}")
         state["last_attempt"] = dt.datetime.now(dt.timezone.utc).isoformat()
-        work = tempfile.mkdtemp(prefix="build-", dir="/tmp/pocket-news")
+        work = tempfile.mkdtemp(prefix="build-", dir=WORK_ROOT)
         try:
             # Feeds are fetched once; each pass reuses them.
             cache = {}
@@ -2138,13 +2201,32 @@ def cmd_build(args):
 
             # An article that can't be downloaded is replaced, and Politics rebalanced,
             # by choosing again without it and running Calibre again (up to 3 passes).
+            # A later pass that can't start or finish in time leaves the last good pass to
+            # publish, without its missing articles; only a first pass that fails stops the paper.
             exclude = set()
+            plan = out = None
             for attempt in range(1, 4):
-                plan = make_plan(paper, date, issue, fetch=cached_fetch, exclude=frozenset(exclude))
-                plan["my_day"] = my_day
-                if plan["article_count"] == 0:
+                timeout = pass_timeout(deadline, time.monotonic())
+                if timeout is None and out is not None:
+                    log(f"pass {attempt}: not started, less than {MIN_PASS // 60} minutes left; "
+                        "publishing the last pass without the missing article(s)")
+                    break
+                new_plan = make_plan(paper, date, issue, fetch=cached_fetch, exclude=frozenset(exclude))
+                new_plan["my_day"] = my_day
+                if new_plan["article_count"] == 0:
                     raise RuntimeError("no articles at all; nothing to publish")
-                out = run_calibre(paper, plan, date, issue, title, work)
+                pass_dir = os.path.join(work, f"pass{attempt}")
+                os.makedirs(pass_dir)
+                try:
+                    new_out = run_calibre(paper, new_plan, date, issue, title, pass_dir,
+                                          timeout=timeout or MIN_PASS)
+                except subprocess.TimeoutExpired as e:
+                    if out is None:
+                        raise RuntimeError(f"ebook-convert was stopped after {e.timeout:.0f} s") from e
+                    log(f"pass {attempt}: ebook-convert was stopped after {e.timeout:.0f} s; "
+                        "publishing the last pass without the missing article(s)")
+                    break
+                plan, out = new_plan, new_out
                 wanted = {a["url"] for a in ([plan["lead"]] if plan["lead"] else [])
                           + [a for s in plan["sections"] for a in s["articles"]]}
                 missing = wanted - printed_links(out)
@@ -2160,8 +2242,11 @@ def cmd_build(args):
             # The final article list: what was downloaded, then balanced (ADR 0010).
             drop_missing(plan, missing)
             trimmed, notes = rebalance(paper, plan)
+            # The cover was drawn before the last pass; draw it again from the final article list,
+            # so it never shows a lead story (or a section) that didn't make it into the book.
             pp = postprocess_epub(out, banners, singles, int(paper.get("max_images_per_article", 2)),
-                                  final_plan=plan, remove_urls={a["url"] for a in trimmed}, notes=notes)
+                                  final_plan=plan, remove_urls={a["url"] for a in trimmed}, notes=notes,
+                                  cover=make_cover(paper, plan))
             log(f"post-processing: {pp}")
             # The paper always publishes: content problems are warnings. X4-safety problems are
             # repaired (a bad image dropped, fonts removed); only one that survives the repair stops it.

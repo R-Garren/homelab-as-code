@@ -1,0 +1,17 @@
+---
+# One case of tests/wireguard_compare.yml: the role's real Compare task, then the check.
+- name: Run the role's Compare task
+  ansible.builtin.import_tasks: ../../roles/wireguard_host/tasks/compare_peers.yml
+  vars:
+    wireguard_host_peers: "{{ wireguard_compare_case.peers }}"
+    wireguard_host_live: "{{ wireguard_compare_case.live }}"
+    wireguard_host_conf: "{{ wireguard_compare_case.conf }}"
+
+- name: Check the answer
+  ansible.builtin.assert:
+    that:
+      - wireguard_host_sync_needed | bool == wireguard_compare_case.sync
+    fail_msg: >-
+      {{ wireguard_compare_case.name }}: sync needed is {{ wireguard_host_sync_needed }},
+      expected {{ wireguard_compare_case.sync }}
+    success_msg: "{{ wireguard_compare_case.name }}: sync {{ wireguard_compare_case.sync }}"

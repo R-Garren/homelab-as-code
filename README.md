@@ -126,6 +126,7 @@ Backups run on their own; restoring is a runbook away. Commands are run from the
 | **Rebuild the whole server** | After losing the disk | Reinstall Ubuntu, run `site.yml`, then [Restore runbook, Part 2](docs/runbooks/restore.md#part-2-restore-everything-after-a-rebuild-from-zero). Targets and drill results: [disaster recovery](docs/runbooks/disaster-recovery.md) |
 | **Add or revoke a phone** | A new, lost or replaced phone | Edit `wireguard_host_peers` and run `site.yml`; the change is applied with `wg syncconf`, without restarting the container ([WireGuard runbook](docs/runbooks/wireguard.md#add-a-phone)) |
 | **Security updates** | Automatic, daily, with a reboot at 04:00 when one is needed | `unattended-upgrades`, set up by the `base` role |
+| **Upgrade Docker by hand** | Only if it can't wait for the next `site.yml` (unattended-upgrades leaves Docker alone) | Afterwards, run `docker restart portainer` on the server, or `site.yml`. The upgrade gives Docker a new socket that Portainer can't see until it restarts; `site.yml`'s `portainer` role does that restart itself ([security baseline](docs/security-baseline.md#known-gaps)) |
 | **Check the server** | After any of the above | `ssh homelab-prod "docker ps; systemctl --failed; systemctl list-timers homelab-backup.timer"`: five containers up, no failed units, the next backup at 02:30 |
 
 More on how backups work and what they hold: [Getting started](docs/getting-started.md#backups-and-recovery) and [ADR 0008](docs/adr/0008-backups.md).

@@ -1,6 +1,6 @@
 # Week 13: finish Pocket News, then the server cleanup
 
-**Date:** 19 Dec 2026 · **Status:** in progress. A4 done: the WireGuard revoke fix (PR #13) is tested on the test VM and on production since 19 Dec. A5 and A6 (the Portainer socket gap and `portainer_stacks` in `--check`) are fixed and tested on the test VM; the prod rollout is still to do
+**Date:** 19 Dec 2026 · **Status:** in progress. A4 done: the WireGuard revoke fix (PR #13) is tested on the test VM and on production since 19 Dec. A5 and A6 (the Portainer socket gap and `portainer_stacks` in `--check`) are fixed (PR #15), tested on the test VM, and on production since 19 Dec
 
 Part A finishes Pocket News (Week 12's open items); part B is the rest of the server cleanup, one change per day, test VM first. Pocket News' own Week 13 items so far (issue No. 3, the date-first title, the X4 on CrossInk 2.0.0) are recorded in the [Week 12 build log](week-12.md).
 
@@ -107,7 +107,7 @@ Before "Run the Portainer container", the `portainer` role now:
 
 Portainer is then restarted before `portainer_stacks` runs, and that role's "Wait for Portainer to answer" already covers the few seconds Portainer takes to start. Containers and stacks keep running. The mount is unchanged, so nothing changes in the security baseline's socket row. A new default, `portainer_docker_socket` (`/var/run/docker.sock`), feeds both the mount and the check. It's the same string, so the container isn't recreated.
 
-**What it doesn't cover:** between runs, after a Docker upgrade by hand, Portainer stays stale until `docker restart portainer` or the next `site.yml` ([README](../../README.md#maintenance)).
+**What it doesn't cover:** between runs, after a Docker upgrade by hand, Portainer stays stale until `docker restart portainer` or the next `site.yml` ([README](../../README.md#maintenance)). *Found at the prod rollout:* the 02:30 backup's stop and start also clears it ([below](#found-during-the-rollout-the-nightly-backup-re-binds-portainers-socket)).
 
 ### Tests on the test VM (19 Dec, evening)
 
@@ -133,13 +133,27 @@ A throwaway probe playbook (not committed) printed the socket's device and inode
 
 **Test:** `site.yml --check --diff` from the branch against the test inventory: `ok=70 changed=1 failed=0 skipped=13`. Every read in `portainer_stacks` was `ok`, the three report tasks were skipped (nothing to create), and the play ran to the end through `backup` and `homelab_status`. The one `changed` is a false positive in `docker : Download Docker's GPG key` (below).
 
-## Still to do (A5 and A6)
+## Prod rollout of A5 and A6 (19 Dec, about 20:50)
 
-- **The prod rollout:** a `--check --diff` dry run first, then the real run, on a day with no other server change.
+PR #15 merged (`4e9be7a`). **My decision: a conscious exception to "one server change per day"**, the third server change on 19 Dec (after PR #11 and A4), because the dry run showed nothing would change. Run by me; results as I reported them:
+
+- **Dry run** (about 20:50): `site.yml --check --diff` against prod, `ok=71 changed=1 unreachable=0 failed=0 skipped=12`. The only change was `docker : Download Docker's GPG key`, the check-mode false positive (below). No diffs. Every `portainer_stacks` read ran, and every report task was skipped. **Prod's first dry run to get through the whole play.**
+- **No updates were waiting:** `apt list --upgradable | grep -i docker` printed nothing, and the apt upgrade task was `ok`.
+- **Real run**, right after: `ok=71 changed=0 unreachable=0 failed=0 skipped=12`. "Restart Portainer: its Docker socket is stale" and its `--check` report were both skipped.
+- **Afterwards** (one ssh call): Docker 29.10.2. Portainer `StartedAt` `2026-12-19T07:30:35Z`. The host's `/run/docker.sock` and Portainer's `/proc/<pid>/root/var/run/docker.sock` both `29 128104 1` (device, inode, link count): they match.
+
+~~**Still to do: the prod rollout**~~ **done 19 Dec** (above).
+
+### Found during the rollout: the nightly backup re-binds Portainer's socket
+
+Portainer's `StartedAt` (07:30:35 UTC) is 02:30 EST: the nightly backup, which stops and starts Portainer (`docker stop` and `docker start` in `homelab-backup.sh`). A container start binds the socket file that's there at that moment, so a stale socket after a Docker upgrade by hand fixes itself by 02:30 the next night. That shortens the gap A5 leaves between runs to less than a day.
+
+- **How sure:** shown in the source and by the restart test; a stop and start on a stale socket hasn't been run. The source is Moby's `master` branch, not the 29.10.2 tag. In `daemon/restart.go`, `containerRestart` calls the same internal `containerStop` and `containerStart` that `docker stop` and `docker start` use (`daemon/stop.go`, `daemon/start.go`). `containerStart` sets up the mounts (`setupMounts`) and builds a new runtime spec (`createSpec`) and containerd task on every start. The restart test is A5's on the test VM (above): after "Restart Portainer", Portainer's socket went from inode 1926 (`nlink=0`) to the host's 8299 (`nlink=1`), and Docker through Portainer answered 200.
+- **Recorded in:** the [security baseline](../security-baseline.md#known-gaps) (the socket gap's "What's left") and the [portainer role README](../../roles/portainer/README.md).
 
 ## Open items from A5 and A6 (not fixed here)
 
 - **`homelab_status : Enable and start the status timer` fails in `--check` on a host without the unit.** The template tasks don't write `homelab-status.timer` in check mode, and ansible-core's `fail_if_missing()` fails in check mode too: "Could not find the requested service homelab-status.timer: host" (read in the ansible-core 2.21.6 source). Prod and the test VM already have the unit, so their dry runs aren't affected. A real `--check` on a host without it is unverified.
 - **`--check` on a new host stops early.** Check mode doesn't install Docker or create the Portainer container, so the `community.docker` tasks and `portainer_stacks : Build the Portainer API address` can't work there. A dry run is for a host that's already built.
 - **`docker : Download Docker's GPG key` reports `changed` in `--check`.** In check mode `get_url` sends a HEAD request and compares its empty body with the key on disk (ansible-core source), so a key that hasn't changed still shows `changed`. The real run reports `ok`. Why download.docker.com answered the HEAD with something other than a 304 is unverified. A `checksum:` on the task would avoid it.
-- **A My Day check for a stale Portainer socket:** compare the device and inode of the host's socket and Portainer's `/proc/<pid>/root/var/run/docker.sock`, as the role does, so a stale socket between runs shows as a CHECK in the paper. Not in this change.
+- **A My Day check for a stale Portainer socket:** compare the device and inode of the host's socket and Portainer's `/proc/<pid>/root/var/run/docker.sock`, as the role does, so a stale socket between runs shows as a CHECK in the paper. Not in this change. Lower priority since the rollout: the 02:30 backup re-binds the socket (above).

@@ -1,6 +1,6 @@
 # Week 13: finish Pocket News, then the server cleanup
 
-**Date:** 19 Dec 2026 · **Status:** in progress. A4 done: the WireGuard revoke fix (PR #13) is tested on the test VM and on production since 19 Dec. A5 and A6 (the Portainer socket gap and `portainer_stacks` in `--check`) are fixed (PR #15), tested on the test VM, and on production since 19 Dec. B1 (docs catch-up) merged (PR #16). B9 adds CI for the news code and the stacks (PR #17), no server change. B10 adds tests in `tests/` that CI runs, no server change. A7 (Pocket News small items, PR #19) is tested on the test VM, and on production since 20 Dec 08:50; its first morning build on 21 Dec passed. A8 releases `v2.3.0` and tags `week-13` (PR #20). B3 (apt `lock_timeout`) is tested on the test VM, including two runs from zero, and on production since 21 Dec. C1 (Pocket News: Financial and Technology refocused, Science removed) is tested on the test VM; not yet on production
+**Date:** 19 Dec 2026 · **Status:** in progress. A4 done: the WireGuard revoke fix (PR #13) is tested on the test VM and on production since 19 Dec. A5 and A6 (the Portainer socket gap and `portainer_stacks` in `--check`) are fixed (PR #15), tested on the test VM, and on production since 19 Dec. B1 (docs catch-up) merged (PR #16). B9 adds CI for the news code and the stacks (PR #17), no server change. B10 adds tests in `tests/` that CI runs, no server change. A7 (Pocket News small items, PR #19) is tested on the test VM, and on production since 20 Dec 08:50; its first morning build on 21 Dec passed. A8 releases `v2.3.0` and tags `week-13` (PR #20). B3 (apt `lock_timeout`) is tested on the test VM, including two runs from zero, and on production since 21 Dec. C1 (Pocket News: Financial and Technology refocused, Science removed) is tested on the test VM, and on production since 21 Dec (PR #22). C2 (Pocket News: summaries and links on Today's Reading, section pages as dividers) is tested on the test VM; not yet on production
 
 Part A finishes Pocket News (Week 12's open items); part B is the rest of the server cleanup, one change per day, test VM first. Pocket News' own Week 13 items so far (issue No. 3, the date-first title, the X4 on CrossInk 2.0.0) are recorded in the [Week 12 build log](week-12.md).
 
@@ -482,4 +482,52 @@ A throwaway image `pocket-news-test:news-c1-sections` from the branch's commit, 
 ### Open items from C1
 
 - **Recheck Decrypt and Cointelegraph on allsides.com and adfontesmedia.com by hand;** web search found no rating.
-- **ABC News Politics and sports stories** (above): watch it; a `skip_categories` or a headline filter could fix it in a later item.
+- ~~**ABC News Politics and sports stories** (above): watch it; a `skip_categories` or a headline filter could fix it in a later item.~~ **Fixed in C2** (below) with a headline filter: the feed gives its sports stories the same `Politics` category and `/Politics/` addresses.
+
+### C1 on production (21 Dec)
+
+PR #22 merged 21 Dec at 15:58 EST (`34144bc`). On production (as I reported it). No `site.yml` run. The first morning paper with it is 22 Dec 04:30, together with C2 if C2 is merged by 22:00; unverified until then.
+
+## C2: summaries and links on Today's Reading, section pages as dividers
+
+Branch `news-c2-front-page`, 21 Dec. Server change: the `news` stack, through Portainer's Git poll after the merge. Goes to production today with C1, by my decision of 21 Dec 15:13 (above, under C1): a conscious exception to one server change per day. Merge cutoff 22:00.
+
+### The problem
+
+The headlines were listed twice: on Today's Reading (headline and outlet), then again on each section's first page, Calibre's menu, with summaries and links. I want them once.
+
+### What changed
+
+- **Today's Reading:** under each section name, every article has its headline as a link to the article, its outlet, and its summary below, cut to `summary_max_chars` (new in `paper.yaml`, 160; `check` accepts 60 to 220) at the last sentence end that keeps at least half, otherwise at a word end with "…". "U.N." and "Jan. 3" don't end a sentence. An article with no summary gets its headline and outlet only. The lead story is listed the same way.
+- **The links are made after Calibre** (`link_summary` in `postprocess_epub`), because the article files are only named then. Each headline is matched to the article page with the same headline in the book (headlines are unique in a paper: `make_plan` drops repeats), after trimming and page removal. An entry whose article isn't in the book is removed and the count corrected, so there's no dead link and no link to a removed article.
+- **Section pages are dividers:** Calibre's article list is taken off, leaving the banner. The page keeps its place in the reading order and its chapter entry, with the articles nested under it. A section with one article is a divider and that article; a section left with no article leaves the book with its chapter entry.
+- **The glossary** now counts the articles in the book (their source lines), not the plan's list. A test showed the two could disagree if the plan ever listed an article the book lacks; in a normal build they're the same.
+- **`verify`:** the old warnings "the summary has links" and "more than one description" are gone. New: each entry links once to an article page in the book with the same headline; no two entries share a target; no href is longer than 95 bytes; no link outside the entries; section pages have no article list or links; each divider is followed by its articles and its chapter entry nests them. The report says `Summary: N entries, N linked, N with a summary` and `Sections: N divider page(s)`.
+- **ABC News Politics: AP's NFL stories left out** (decided 21 Dec, C1's open item). The feed gives them the `Politics` category and `/Politics/wireStory/` addresses, so only the headline tells them apart: `filter.skip_titles` with `NFL`, `playoffs`, `quarterback`, `Super Bowl`, `draft pick`, and 24 team names matched with their capital letter only (`(?-i:…)`). Bills, Chiefs, Giants, Patriots, Texans, Cardinals, Commanders and Saints are left out of the list because those words appear in politics. On the whole feed of 21 Dec (25 items) it left out all 12 NFL stories, including "Secondary injuries put the Chicago Bears in a tough spot", printed in Politics in C1's test build, and kept all 13 political ones; on 189 headlines from the other Politics feeds, ABC Top and Business, BBC World and UPI it left out none. Other sports (NBA, college) are unverified.
+
+### Research (21 Dec)
+
+- **CrossInk 2.0.0** (tag `v2.0.0`, read in the source): internal links (not `http…`) are underlined and collected per laid-out screen page, at most 16 (`EPUB_MAX_FOOTNOTES_PER_PAGE` in `FootnoteEntry.h`, `Page::addFootnote`), not per file, so about 30 links on one Today's Reading are within the limit. The href is kept up to 95 bytes (`FOOTNOTE_HREF_LEN 96`); ours are about 40 (the longest on the test build, 37). The Footnotes menu shows the first 31 bytes of the link text (`FOOTNOTE_NUMBER_LEN 32`).
+- **Length of Today's Reading** (C1's test build, 25 entries): 6,391 characters with every summary at the old 220-character cut, 5,663 at 160, 5,027 at 120; about 2,440 for the page as it was (headlines, the lead's summary). The feeds' descriptions were already cut at 220, so 160 saves about 11%.
+
+### Tests
+
+`tests/test_build_front_page.py` (new): `summary_text`, `summary_page`, and a small Calibre-shaped EPUB through the real `postprocess_epub` and `verify_layout` (link targets, CrossInk's href limit, dividers with their chapter entries, a one-article section, a trimmed article, an article lost on the last pass, an empty section, and `verify` catching a dead link, a shared target, a missing link, a long href, a section page with its list, a chapter entry that lost its article). `tests/test_build_feeds.py`: `check` on `summary_max_chars`; the ABC filter on the feed's 25 real headlines of 21 Dec, plus a made-up one with "bears", "jets" and "lions" in lower case. 129 tests pass (in a scratch venv with PyPI's lxml and Pillow; Docker Desktop wasn't running, so the run in the image's Debian base was first done in CI). **Red check:** with `main`'s `build.py` and `paper.yaml`, 21 of the new tests failed.
+
+**On C1's real EPUB** (a copy, locally): the new divider and link steps made 4 dividers and linked 25 of 25 entries against Calibre's real markup; `verify` clean.
+
+### On the test VM (21 Dec, about 16:30 EST)
+
+A throwaway image `pocket-news-test:news-c2-front-page` from the branch's commit, and a one-off container with the stack's settings (read-only root, 512 MB tmpfs `/tmp`, `cap_drop: ALL`, `no-new-privileges`, the status folder read-only); the `news` stack untouched. Its `/library` was a new, empty folder (`/tmp/pn-test-c2/library`), not C1's with its made-up `state.json`.
+
+- **`build --no-library --out`:** exit 0 in 64 s, three passes. Pass 1 lost one page and pass 2 two (a Hill story, two Kotaku pages refused with HTTP 403), all replaced. `done: 2026-12-21 Monday, 28 articles, 0 failed feed(s), 32 skipped`. No `memory:` line: the library was empty.
+- **28 articles:** lead 1, Politics 9 (3/3/3), Financial 6, Technology 7, Play 5. No ABC story in Politics: its political stories were older than 36 hours, and the build log doesn't list what was skipped, so the filter on the VM is shown only by the result.
+- **`post-processing`:** `dividers: 4`, `summary_linked: 28`, `empty_sections_removed: 0`, `cover_redrawn: True`.
+- **`verify`:** "OK: every check passed": Contents Today's Reading | My Day | Lead Story | Politics | Financial | Technology | Play | Glossary of Sources; `Summary: 28 entries, 28 linked, 28 with a summary`; `Sections: 4 divider page(s)`; a 480×800 baseline cover; no fonts. Each divider page holds only its banner.
+- **Today's Reading:** 6,507 characters at 160 (7 summaries cut with "…"). A second copy, the same EPUB with each summary cut again to 120 by the same function (17 cut with "…"), came to 5,799; `verify` clean too. For a full 30 articles that scales to about 6,970 and 6,210.
+- My Day said "homelab unavailable": the VM's `status.json` was 6.7 hours old. Expected on the VM.
+- **On the X4 (as I reported it):** PENDING.
+
+### Docs
+
+[ADR 0010](../adr/0010-pocket-news.md) (amended: the order of the paper, the post-processing step, what changed from 18 Dec and why); the [runbook](../runbooks/pocket-news.md) (what the paper looks like, the `verify` table and report, the ABC filter and `(?-i:…)`); [`tests/README.md`](../../tests/README.md).

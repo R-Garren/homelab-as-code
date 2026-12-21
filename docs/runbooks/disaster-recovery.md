@@ -15,6 +15,8 @@ What happens if the server is lost, how long recovery takes, and how much data c
 
 **What RTO includes here:** the clock starts with a bare Ubuntu Server install that already has the SSH key, and stops when Pi-hole answers DNS with the restored blocklists. Installing Ubuntu itself isn't included: in the drill, the Hyper-V checkpoint `01-fresh-install` stands in for it. On the ThinkPad, the install took 19 m 06 s from booting the USB stick, so a recovery from bare hardware is about 20 minutes plus the RTO.
 
+**Waiting for apt on an old install image (measured 2026-12-21):** right after a fresh install boots, unattended-upgrades installs the security updates released since the image was made, and `site.yml`'s apt tasks wait up to 10 minutes for it (`lock_timeout: 600`) instead of failing. On the test VM's `01-fresh-install` checkpoint from November, the first apt task took about 7 minutes (431.65 s and 440.29 s in two runs), and `site.yml` took 8 m 34 s instead of the drill's 2 m 20 s. So a recovery from an old install image can go past 10 minutes ([Week 13 build log](../build-log/week-13.md#b3-apt-lock_timeout)).
+
 ## The drill
 
 ### Scenario

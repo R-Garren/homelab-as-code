@@ -1,6 +1,6 @@
 # Week 13: finish Pocket News, then the server cleanup
 
-**Date:** 19 Dec 2026 · **Status:** in progress. A4 done: the WireGuard revoke fix (PR #13) is tested on the test VM and on production since 19 Dec. A5 and A6 (the Portainer socket gap and `portainer_stacks` in `--check`) are fixed (PR #15), tested on the test VM, and on production since 19 Dec. B1 (docs catch-up) merged (PR #16). B9 adds CI for the news code and the stacks (PR #17), no server change. B10 adds tests in `tests/` that CI runs, no server change. A7 (Pocket News small items, PR #19) is tested on the test VM, and on production since 20 Dec 08:50; its first morning build on 21 Dec passed. A8 releases `v2.3.0` and tags `week-13` (PR #20)
+**Date:** 19 Dec 2026 · **Status:** in progress. A4 done: the WireGuard revoke fix (PR #13) is tested on the test VM and on production since 19 Dec. A5 and A6 (the Portainer socket gap and `portainer_stacks` in `--check`) are fixed (PR #15), tested on the test VM, and on production since 19 Dec. B1 (docs catch-up) merged (PR #16). B9 adds CI for the news code and the stacks (PR #17), no server change. B10 adds tests in `tests/` that CI runs, no server change. A7 (Pocket News small items, PR #19) is tested on the test VM, and on production since 20 Dec 08:50; its first morning build on 21 Dec passed. A8 releases `v2.3.0` and tags `week-13` (PR #20). B3 (apt `lock_timeout`) is tested on the test VM, including two runs from zero; not yet on production
 
 Part A finishes Pocket News (Week 12's open items); part B is the rest of the server cleanup, one change per day, test VM first. Pocket News' own Week 13 items so far (issue No. 3, the date-first title, the X4 on CrossInk 2.0.0) are recorded in the [Week 12 build log](week-12.md).
 
@@ -325,3 +325,83 @@ Branch `release-v2.3.0`, 21 Dec. Docs only, no server change.
 - **Release `v2.3.0`** covers `v2.2.0..main`: PRs #9–#19 and this one (formatting round 1, My Day, the date-first title, A4, A5/A6, B1, B9, B10, A7). Tags `v2.3.0` and `week-13` go on this PR's merge commit, made by me after the merge, with the release notes on GitHub. `week-13` marks the release; Part B (B2–B8, B11) continues on this page.
 - **README:** the "Release notes" link at the top pointed to v2.1.0; it now points to v2.3.0. The Roadmap gets v2.2.0 and v2.3.0 lines, and the week-by-week list a Week 13 line.
 - **This page:** A7 on production (above).
+
+## B3: apt `lock_timeout`
+
+Branch `fix-apt-lock-timeout`, 21 Dec. Server change: `playbooks/site.yml`. Tested on the test VM; not yet on production.
+
+### The problem
+
+Ansible's `apt` module waits 60 seconds for apt's locks by default, then fails. On a fresh install, the overdue apt timers start `unattended-upgrades` right after boot, and it holds the locks while it installs. That failed the first from-zero run in Week 11 ([Week 11 build log](week-11.md), item 4). By my report, it nearly happened again on 18 Dec. Which lock Week 11 failed on is **unverified**: the build log doesn't record the error message, and that task refreshes the cache (the lists lock) before it runs apt-get (the dpkg lock). The fix covers both.
+
+### What `lock_timeout` does (ansible-core 2.21.6 source)
+
+- **The retry loop.** `apt.py` sets a deadline of `lock_timeout` seconds and retries on `LockFailedException`. python-apt raises that when `cache.update()` can't take `/var/lib/apt/lists/lock`. So it applies only when a task refreshes the cache: always in the `docker` role's two `update_cache` tasks (they have no `cache_valid_time`), and in `base`'s upgrade task only when the cache is more than an hour old. The loop has no sleep.
+- **`DPkg::Lock::Timeout`.** Every apt-get call the module makes gets `-o DPkg::Lock::Timeout=<lock_timeout>` (install, remove, dist-upgrade, autoremove). In apt's source (`debsystem.cc`, `main` branch) that covers the two dpkg locks, `lock-frontend` and `lock`, retried once a second. The archives lock (`/var/cache/apt/archives/lock`) is taken without waiting, but only after apt-get holds the dpkg locks.
+- **The two waits are separate,** so one task can wait for the lists lock and then for the dpkg lock, longer than `lock_timeout` in total.
+- **`apt-get dist-upgrade` always takes the dpkg lock,** even with nothing to upgrade (`OpenForInstall()` opens the cache with the lock). An install of a package that's already there never runs apt-get.
+- **`deb822_repository` runs apt only** when `python3-debian` is missing and `install_python_debian` is true (default false). The `docker` role installs `python3-debian` in the task before it, so it needs no timeout.
+
+### The fix
+
+```yaml
+module_defaults:
+  ansible.builtin.apt:
+    lock_timeout: 600
+```
+
+This is in the `site.yml` play. It covers all seven `ansible.builtin.apt` tasks (three in `base`, four in `docker`), and any added later.
+
+- **Per-task `lock_timeout` not chosen.** It's visible on each task, but it's 7 copies, and an 8th apt task would quietly get 60 s. Play-level `module_defaults` reaches role tasks and `import_tasks` files: read in the source (an inherited field) and shown with a throwaway localhost playbook. A role run from another playbook gets 60 s; no other playbook uses apt today. Both role READMEs say so.
+- **A wait on `fuser lock-frontend` before the play not chosen.** It races, and the apt timers can start partway through a run.
+- **The cost:** a stuck dpkg makes a run wait up to 10 minutes before it fails, instead of 1. The first failing task stops the host, so this doesn't add up across the seven tasks. No ADR: small and easy to undo.
+
+### Tests on the test VM: holding the lock on purpose
+
+- **Before the tests:** `apt-daily-upgrade` had just run (10:05), so I waited until it finished. A prep run of `main`'s `site.yml --tags updates` with no lock held: `ok=5 changed=1`, 17.7 s (5 Kerberos libraries, 1.22.1-2ubuntu4.3 → 4.4; Docker stayed 29.10.2). After it, nothing was pending and the apt cache was fresh, so L1 and L2 measured only the lock.
+- **The lock holder** (throwaway, not committed): run in the background as root through `ansible -b -B 180 -P 0`, a Python one-liner holds one lock file for 120 s with `fcntl.lockf(LOCK_EX|LOCK_NB)`. That's the same `fcntl` write lock apt takes (`F_SETLK`, `F_WRLCK`); `flock(1)` wouldn't conflict with it on Linux.
+- **The probe** (as root, also throwaway): a non-blocking `lockf` on each of the four lock files, released at once. Before every run and after every holder exited, it showed all four free and no apt, dpkg or holder process left. No test package was installed.
+- **Timing:** `time`, plus the `ansible.posix.profile_tasks` callback for each task.
+
+| Run | Lock held, 120 s | Code | Task | Duration | Result |
+| --- | --- | --- | --- | --- | --- |
+| L1 | `/var/lib/dpkg/lock-frontend` | `main` (`c44a550`), `site.yml --tags updates` | `base : Update apt cache and upgrade all packages` | **60.76 s** | **failed:** `E: Unable to acquire the dpkg frontend lock (/var/lib/dpkg/lock-frontend)`, after `Waiting for cache lock: … held by process 7835 (python3)` |
+| L2 | `/var/lib/dpkg/lock-frontend` | branch, same command | same | **118.52 s** | **passed**, `ok=5 changed=0` |
+| L3 | `/var/lib/apt/lists/lock` | `main`, `site.yml --start-at-task "docker : Install packages needed to add Docker's repository"` | that task (`update_cache: true`) | **60.67 s** | **failed:** `Failed to lock apt for exclusive operation: … Could not get lock /var/lib/apt/lists/lock. It is held by process 9373 (python3)` |
+| L4 | `/var/lib/apt/lists/lock` | branch, same command | same | **119.79 s** | **passed**; the rest of the play ran, `ok=57 changed=0 failed=0 skipped=10` |
+
+L1 ran on `main` before the change was made on the branch.
+
+### From zero: `01-fresh-install`, then `site.yml` straight away
+
+Checkpoint `13-before-b3-zero` was taken first. The restored VM's clock showed UTC until `base` set the time zone; the times here are EST.
+
+**Run 1: the lock wait worked, then an image pull timed out.**
+
+- At boot, `apt-daily.service` was already running (`unattended-upgrade --download-only`).
+- `base : Update apt cache and upgrade all packages` started at 10:22:39. `unattended-upgrade` started installing at about 10:23 a backlog of about 100 security packages on the November checkpoint, including `libc6`, `dpkg`, `sudo`, `openssl` and a new kernel. A check from outside at 10:28 showed Ansible's `apt-get … DPkg::Lock::Timeout=600 dist-upgrade` waiting behind it. "All upgrades installed" came at 10:28:31, and **the task passed after 431.65 s**. With `main`'s 60 s it would have failed at about 10:23:40.
+- **Then `portainer : Run the Portainer container` failed after 30.76 s:** `ok=44 changed=27 failed=1`, 8 m 30 s in all. The task is `no_log`, so Ansible showed only "censored". Docker's journal had the cause: `fetch failed … Head "https://registry-1.docker.io/v2/portainer/portainer-ce/manifests/2.45.4": dial tcp 54.205.125.82:443: i/o timeout` at 10:31:06.
+- It looked transient: 30 s later, `curl https://registry-1.docker.io/v2/` from the VM answered 401 (the normal answer without a login) three times in 0.2–0.6 s, from three other Docker Hub addresses. WSL answered the same, and DNS resolved the name. Why that address timed out is unverified. Not related to B3: no retry was added here (B12, below).
+
+**Run 2: from zero again (`01-fresh-install` restored a second time).**
+
+| Time | Event |
+| --- | --- |
+| 10:33:02–10:34:14 | `apt-daily.service`: the cache refresh and `unattended-upgrade --download-only` |
+| 10:33:33 | `site.yml` reaches `base : Update apt cache and upgrade all packages` |
+| 10:34:14–10:39:37 | `apt-daily-upgrade.service`; `unattended-upgrade` installed from 10:35:27 until "All upgrades installed" at 10:39:36 |
+| 10:39:40–10:40:51 | Ansible's `apt-get … DPkg::Lock::Timeout=600 dist-upgrade` (apt history), as soon as the lock was free |
+
+- **The first apt task: 440.29 s,** about 6 m 7 s of waiting and 71 s of its own work. Which lock it waited on before 10:34:14 (the lists lock during `apt-daily`, or the dpkg lock) isn't recorded.
+- **The run:** `ok=78 changed=46 failed=0 skipped=13`, **8 m 34 s**. Every Ansible apt-get in the apt history has `DPkg::Lock::Timeout=600`.
+- **The second run, right after:** `ok=70 changed=0 failed=0 skipped=13`, 44 s.
+
+**What it means for recovery:** on an install image a month old, the first apt task waited 6–7 minutes for unattended-upgrades. Without the fix, the run would have failed instead. The 2026-11-26 drill took 2 m 20 s for `site.yml` and met the 10-minute RTO (5 m 13 s). Waiting for unattended-upgrades on an old install could push a real recovery past 10 minutes ([disaster-recovery.md](../runbooks/disaster-recovery.md#summary)).
+
+### Docs
+
+`playbooks/site.yml` (a comment with the setting); the [base](../../roles/base/README.md) and [docker](../../roles/docker/README.md) role READMEs; [restore.md](../runbooks/restore.md) Part 2 step 1; [disaster-recovery.md](../runbooks/disaster-recovery.md) (the measured wait); the [Week 11 build log](week-11.md)'s note, marked done.
+
+### Open item from B3
+
+- **B12: downloads without retries.** `portainer : Run the Portainer container` pulls its image inside the task, with no retries, and its `no_log` (the container's env holds the setup token) hides a failed pull: run 1 above showed only "censored". The `backup` role's `alpine` pull and `docker : Download Docker's GPG key` have no retries either. Idea: a separate `docker_image` pull task before "Run the Portainer container", with `retries`/`until` and without `no_log` (an image pull holds no secret), and the same for the other two. Not in this change.

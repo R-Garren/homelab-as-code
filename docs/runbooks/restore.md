@@ -111,6 +111,8 @@ Used in the disaster-recovery drill and in a real disaster. Start a timer at ste
    ```bash
    ansible-playbook playbooks/site.yml
    ```
+   On a fresh install, unattended-upgrades often runs right after boot and holds the apt locks. Each apt task waits up to 10 minutes for them (`lock_timeout: 600` in `site.yml`) instead of failing, so this step can take that much longer, and that wait could push a real recovery past the 10-minute RTO target.
+
    Wait until `docker ps` shows `pihole`, `unbound`, `npm` and `portainer` running. The stacks deploy in the background for a minute or two after the playbook ends. The volumes exist now, but hold fresh, empty data.
 2. **Copy all four archives** from one run to the server:
    ```bash

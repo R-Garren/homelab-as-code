@@ -8,6 +8,7 @@ The hardened starting point for every homelab server: patches the OS and keeps i
 - ansible-core 2.21 or later on the control node.
 - The `community.general` collection (`ansible-galaxy collection install -r requirements.yml`), for the `ufw` and `timezone` modules.
 - Privilege escalation: apply the role with `become: true`.
+- **apt lock wait:** `playbooks/site.yml` gives every `ansible.builtin.apt` task `lock_timeout: 600` through `module_defaults`, so a task waits up to 10 minutes for the apt and dpkg locks instead of the default 60 s (unattended-upgrades holds them right after a fresh install boots). Run the role from another playbook and it gets 60 s unless that playbook sets the same.
 
 ## What it does
 

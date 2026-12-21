@@ -49,6 +49,20 @@ How to look after the daily paper from [ADR 0010](../adr/0010-pocket-news.md) (a
    `plan` prints every section, the Politics balance, every item left out with the reason (a skip rule, `filter: …`, or `printed on YYYY-MM-DD`), and any feed that failed. On the control node there's no `state.json`, so it doesn't leave out what earlier issues printed; in the container (`docker exec news python3 /app/build.py plan`) it does.
 4. Open a pull request. CI runs `build.py check` (and `py_compile` and `pyflakes` on the scripts) in the image's own Debian base; merge only when it's green. After the merge, Portainer rebuilds the image within 5 minutes; the next morning's paper uses it.
 
+### Section divider pictures
+
+Each section's divider is drawn by `make_divider_page` in `build.py`: one 480×800 grayscale JPEG with the masthead, the section's name (bold capitals, 48 px, smaller only if a name doesn't fit) and the two pictures `divider_art` names, in gray:
+
+```yaml
+  - name: Politics
+    divider_art: [politics-1.png, politics-2.png]    # top, bottom
+```
+
+- The pictures live in `stacks/news/art/`: black on white, square (they're scaled to 300 px). A new one needs its credit and license in [`art/CREDITS.md`](../../stacks/news/art/CREDITS.md), and in `ART_CREDIT` (the glossary's last line) if it's by someone new.
+- `check` refuses a file that isn't in that folder, or a path. Leave `divider_art` out and the divider has the masthead and name only.
+- A picture that can't be read in a build logs `WARNING: divider picture … can't be read`, and the divider prints without it.
+- To look at the dividers without a build: `python3 -c "import sys; sys.path.insert(0, 'stacks/news/app'); import build; open('/tmp/d.jpg','wb').write(build.make_divider_page({'name': 'Pocket News'}, 'Politics', ['politics-1.png', 'politics-2.png'])[0])"` (needs Pillow).
+
 ## Build an issue by hand
 
 On the server (or the test VM):
@@ -68,7 +82,7 @@ A build takes a few minutes. Its log ends with `done: 2026-12-19 Saturday, N art
 | Group | Checks | When one fails |
 | --- | --- | --- |
 | X4-safety | A readable EPUB (mimetype first and stored, every manifest file present, spine items in the manifest, well-formed pages); every image a baseline, grayscale JPEG no larger than 480×800; no font files, fonts in the manifest or `@font-face` | The build repairs it (drops the bad image with its `<img>`, removes the font or the rule), verifies again, and stops only if a problem survives: `VERIFY FAILED after repair`. `verify` exits 1 |
-| Content | Skip patterns (opinion, sponsored) in the book; Politics balance; the front page against the book (entries and count); each front-page entry links once to an article page in the book with the same headline, no two entries share a target, and no href is longer than CrossInk's 95 bytes; the glossary counts; section pages are dividers (no article list, no links), each followed by its articles and nesting them in the chapter menu; the cover image in the OPF metadata; the book ends with the glossary, with no `linear="no"` page, no Calibre title page and no guide reference to a missing file; the front page's layout (no `<h1>`, no ratings, no link outside the entries); the section name not repeated; source links (href equals the text without spaces); one deck at most, never repeating the first paragraph; one `###` end mark before the source line; My Day is page 2, and present when `paper.yaml` has `my_day` | A `VERIFY WARNING` line in the log; the paper still goes to the library. `verify` prints `WARN` and exits 0 |
+| Content | Skip patterns (opinion, sponsored) in the book; Politics balance; the front page against the book (entries and count); each front-page entry links once to an article page in the book with the same headline, no two entries share a target, and no href is longer than CrossInk's 95 bytes; the glossary counts; section pages are dividers: one 480×800 picture in `div.pn-divider` and nothing else (no text, no article list, no links), the stylesheet carries the `.pn-divider` rule, and each is followed by its articles and nests them in the chapter menu; the cover image in the OPF metadata; the book ends with the glossary, with no `linear="no"` page, no Calibre title page and no guide reference to a missing file; the front page's layout (no `<h1>`, no ratings, no link outside the entries); the section name not repeated; source links (href equals the text without spaces); one deck at most, never repeating the first paragraph; one `###` end mark before the source line; My Day is page 2, and present when `paper.yaml` has `my_day` | A `VERIFY WARNING` line in the log; the paper still goes to the library. `verify` prints `WARN` and exits 0 |
 
 ### No story twice
 
@@ -168,7 +182,7 @@ The on-device updater failed from 1.4.0.1 ("Check for Updates" said "Update Fail
 What the paper looks like on the X4, and why:
 
 - **Today's Reading:** every article: its headline as a link, its outlet, and its summary under it, cut to `summary_max_chars` (160 characters) at a sentence or word end. CrossInk lists the headlines under **Footnotes**; opening one jumps to the article, and **Back** returns to Today's Reading. The Footnotes menu shows only the first 31 bytes of each headline (CrossInk's limit, read in its source).
-- **Section dividers:** each section opens with a page holding only its banner. The chapter menu still nests the section's articles under it.
+- **Section dividers:** each section opens with a full-page picture: the masthead, the section's name, and two gray pictures (below). The chapter menu still nests the section's articles under it.
 - **My Day:** the weather and the homelab's health, about a page (below).
 - **Each article:** headline, an italic deck (the feed's description, left out when it repeats the first paragraph), the byline, the text, `###`, then the source.
 - **`###` and no symbols:** the paper embeds no fonts, and CrossInk's built-in reading fonts (Bitter, Lexend Deca) have no ■ or ∎. Check any new symbol against them first.

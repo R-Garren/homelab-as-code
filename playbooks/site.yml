@@ -2,6 +2,11 @@
 - name: Configure homelab servers
   hosts: homelab
   become: true
+  # Every apt task waits up to 10 minutes for the apt and dpkg locks, not the default 60 s.
+  # On a fresh install, unattended-upgrades holds them right after boot (Week 11, B3).
+  module_defaults:
+    ansible.builtin.apt:
+      lock_timeout: 600
   roles:
     - base
     - docker

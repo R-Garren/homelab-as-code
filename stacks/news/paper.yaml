@@ -25,6 +25,7 @@ max_age_hours: 36         # ignore feed items older than this (a feed can set it
 max_images_per_article: 2
 
 summary_title: "Today's Reading"
+summary_max_chars: 160    # each summary on Today's Reading, cut at a sentence or word end (60-220)
 glossary_title: "Glossary of Sources"
 
 # My Day: a short personal page between the summary and the lead story.
@@ -156,6 +157,19 @@ sections:
         outlet: ABC News
         allsides: {rating: Lean Left, source: "https://www.allsides.com/media-bias/ratings", checked: 2026-12-17}
         adfontes: {reliability: 42.78, bias: -2.54, source: "https://adfontesmedia.com/abc-news-bias-and-reliability/", checked: 2026-12-17}
+        # The feed also carries AP's NFL stories, with the same Politics category and
+        # /Politics/ addresses, so only the headline tells them apart (21 Dec 2026).
+        # Team names match only with their capital letter (Bears, not "bears the cost");
+        # names that also appear in politics (Bills, Chiefs, Giants, Patriots, Texans,
+        # Cardinals, Commanders, Saints) are left out.
+        filter:
+          skip_titles:
+            - '\bNFL\b'
+            - '\bplayoffs?\b'
+            - '\bquarterbacks?\b'
+            - '\bSuper Bowl\b'
+            - '\bdraft picks?\b'
+            - '(?-i:\b(49ers|Bears|Bengals|Broncos|Browns|Buccaneers|Chargers|Colts|Cowboys|Dolphins|Eagles|Falcons|Jaguars|Jets|Lions|Packers|Panthers|Raiders|Rams|Ravens|Seahawks|Steelers|Titans|Vikings)\b)'
       - name: Christian Science Monitor USA
         url: https://rss.csmonitor.com/feeds/usa
         outlet: Christian Science Monitor

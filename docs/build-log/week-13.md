@@ -526,7 +526,7 @@ A throwaway image `pocket-news-test:news-c2-front-page` from the branch's commit
 - **`verify`:** "OK: every check passed": Contents Today's Reading | My Day | Lead Story | Politics | Financial | Technology | Play | Glossary of Sources; `Summary: 28 entries, 28 linked, 28 with a summary`; `Sections: 4 divider page(s)`; a 480×800 baseline cover; no fonts. Each divider page holds only its banner.
 - **Today's Reading:** 6,507 characters at 160 (7 summaries cut with "…"). A second copy, the same EPUB with each summary cut again to 120 by the same function (17 cut with "…"), came to 5,799; `verify` clean too. For a full 30 articles that scales to about 6,970 and 6,210.
 - My Day said "homelab unavailable": the VM's `status.json` was 6.7 hours old. Expected on the VM.
-- **On the X4 (as I reported it):** "The X4 looks good." I chose 160. Footnotes, Back and the chapter menu: I'll report them separately.
+- **On the X4 (as I reported it):** "The X4 looks good." I chose 160. Footnotes, Back and the chapter menu: reported with the second test build (below).
 
 ### The divider pictures (asked 21 Dec, after the X4 check)
 
@@ -545,7 +545,7 @@ My request: the section dividers were too empty; make each one a full-page pictu
 
 - **`build --no-library --out`:** exit 0, three passes. One page failed on each: a Hill story on pass 1 (HTTP 403), a Kotaku page on pass 2 (HTTP 403), another Hill story on pass 3 (HTTP 403). After the last pass Politics was 3/2/3, so it was trimmed to 2/2/2: `articles_trimmed: 2`, `summary_entries_dropped: 3` (the two trimmed and the one lost), `summary_linked: 25`. So the links held after a trimmed Politics and a failed last pass on a real build. `done: 2026-12-21 Monday, 25 articles, 0 failed feed(s), 30 skipped`.
 - **`verify`:** "OK: every check passed": `Summary: 25 entries, 25 linked, 25 with a summary`; `Sections: 4 divider page(s)`; four `pn-divider-*.jpg`, each baseline, 1 component, 480×800. Each divider page holds only its picture; the stylesheet has the `.pn-divider` rule; the glossary ends with the credit line.
-- **The file:** `Pocket-News-TEST-2026-12-21-c2-dividers.epub`. On the X4: PENDING.
+- **The file:** `Pocket-News-TEST-2026-12-21-c2-dividers.epub`. **On the X4 (as I reported it):** "The X4 test build looks good." Footnotes, Back and the chapter menu all work.
 
 ### Docs
 

@@ -181,7 +181,7 @@ The on-device updater failed from 1.4.0.1 ("Check for Updates" said "Update Fail
 
 What the paper looks like on the X4, and why:
 
-- **Today's Reading:** every article: its headline as a link, its outlet, and its summary under it, cut to `summary_max_chars` (160 characters) at a sentence or word end. CrossInk lists the headlines under **Footnotes**; opening one jumps to the article, and **Back** returns to Today's Reading. The Footnotes menu shows only the first 31 bytes of each headline (CrossInk's limit, read in its source).
+- **Today's Reading:** every article: its headline as a link, its outlet, and its summary under it, cut to `summary_max_chars` (160 characters) at a sentence or word end. CrossInk lists the headlines under **Footnotes**; opening one jumps to the article, and **Back** returns to Today's Reading (checked on the X4, 21 Dec). The Footnotes menu shows only the first 31 bytes of each headline (CrossInk's limit, read in its source).
 - **Section dividers:** each section opens with a full-page picture: the masthead, the section's name, and two gray pictures (below). The chapter menu still nests the section's articles under it.
 - **My Day:** the weather and the homelab's health, about a page (below).
 - **Each article:** headline, an italic deck (the feed's description, left out when it repeats the first paragraph), the byline, the text, `###`, then the source.

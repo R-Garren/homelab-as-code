@@ -21,7 +21,7 @@ schedule:
   retry: "05:00"          # second try, only if the first one failed or never ran
 
 keep_issues: 7            # older issues are deleted from the library
-max_age_hours: 36         # ignore feed items older than this
+max_age_hours: 36         # ignore feed items older than this (a feed can set its own, up to 168)
 max_images_per_article: 2
 
 summary_title: "Today's Reading"
@@ -60,7 +60,9 @@ rating_notes:
     Ad Fontes Media scores are for each outlet's website: reliability runs from 0 to 64
     (above 40 is fact reporting), bias from -42 (left) to +42 (right).
 
-# Opinion, editorial, analysis, commentary and sponsored content is left out.
+# Opinion, editorial, analysis, commentary and sponsored content is left out, in every
+# section. A feed can add its own rules on top (`filter`: keep_titles, skip_titles,
+# skip_categories), and an article printed in the last 8 days is never printed again.
 # url_patterns and title_patterns are regular expressions (case ignored);
 # categories must match a feed item's category exactly (case ignored).
 skip:
@@ -175,68 +177,101 @@ sections:
         allsides: {rating: Lean Right, source: "https://www.allsides.com/news-source/washington-examiner-media-bias", checked: 2026-12-17}
         adfontes: {reliability: 33.81, bias: 11.28, source: "https://adfontesmedia.com/washington-examiner-bias-and-reliability/", checked: 2026-12-17}
 
+  # Stocks, crypto, and policy news that moves markets (decided 21 Dec 2026). Feeds take
+  # turns; max_articles on a feed caps it. A full day: ABC 2, Decrypt 1, Cointelegraph 1,
+  # BBC 2, Fed 1. Without ABC or Fed items (weekends, holidays) it is BBC 3 and crypto 2,
+  # a short section of 5, and that's fine: it is never padded.
   - name: Financial
-    max_articles: 5
+    max_articles: 7
     feeds:
-      - name: NPR Business
-        url: https://feeds.npr.org/1006/rss.xml
-        outlet: NPR
+      - name: ABC News Business
+        url: https://abcnews.com/abcnews/moneyheadlines
+        outlet: ABC News
         allsides: {rating: Lean Left, source: "https://www.allsides.com/media-bias/ratings", checked: 2026-12-17}
-        adfontes: {reliability: 42.67, bias: -4.38, source: "https://adfontesmedia.com/npr-bias-and-reliability/", checked: 2026-12-17}
+        adfontes: {reliability: 42.78, bias: -2.54, source: "https://adfontesmedia.com/abc-news-bias-and-reliability/", checked: 2026-12-17}
+        max_articles: 2
+        filter:
+          keep_titles: ['stock indexes fared', 'Wall Street', 'stock market', 'stocks']   # AP's market stories only
+      - name: Decrypt
+        url: https://decrypt.co/feed
+        outlet: Decrypt
+        max_articles: 1
+        filter:
+          skip_categories: [Artificial Intelligence]
+        note: Crypto trade press, covering its own industry. No AllSides or Ad Fontes rating found (searched 21 Dec 2026).
+      - name: Cointelegraph
+        url: https://cointelegraph.com/rss
+        outlet: Cointelegraph
+        max_articles: 1
+        note: Crypto trade press, covering its own industry. No AllSides or Ad Fontes rating found (searched 21 Dec 2026).
       - name: BBC Business
         url: https://feeds.bbci.co.uk/news/business/rss.xml
         outlet: BBC News
         allsides: {rating: Center, source: "https://www.allsides.com/media-bias/ratings", checked: 2026-12-17}
         adfontes: {reliability: 43.39, bias: -1.27, source: "https://adfontesmedia.com/bbc-bias-and-reliability/", checked: 2026-12-17}
-      - name: CBS News MoneyWatch
-        url: https://www.cbsnews.com/latest/rss/moneywatch
-        outlet: CBS News
-        allsides: {rating: Lean Left, source: "https://www.allsides.com/media-bias/ratings", checked: 2026-12-17}
-        adfontes: {reliability: 41.93, bias: -2.55, source: "https://adfontesmedia.com/cbs-bias-and-reliability/", checked: 2026-12-17}
+        max_articles: 3
       - name: Federal Reserve press releases
         url: https://www.federalreserve.gov/feeds/press_all.xml
         outlet: Federal Reserve Board
+        max_articles: 1
         note: Primary source; U.S. government works are in the public domain. Not rated by AllSides or Ad Fontes.
 
+  # Security, AI and new products (decided 21 Dec 2026). A full day: 3 security, 3 AI,
+  # 2 products. A morning that can't fill 8 prints a short section, never general news.
   - name: Technology
-    max_articles: 5
+    max_articles: 8
     feeds:
-      - name: Ars Technica
-        url: https://feeds.arstechnica.com/arstechnica/index
-        outlet: Ars Technica
-        full_text: true            # use the text in the feed; the site refuses many automated requests
-      - name: TechCrunch
-        url: https://techcrunch.com/feed/
-        outlet: TechCrunch
-      - name: IEEE Spectrum
-        url: https://spectrum.ieee.org/feeds/feed.rss
+      - name: Help Net Security
+        url: https://www.helpnetsecurity.com/feed/
+        outlet: Help Net Security
+        max_articles: 2
+        filter:
+          skip_categories: [Industry news, Reviews]       # vendor press releases, book reviews
+          skip_titles:                                     # the regular round-ups and job lists
+            - '^week in review\b'
+            - '\binfosec products of the (week|month)\b'
+            - '^cybersecurity jobs available right now\b'
+      - name: The Hacker News
+        url: https://feeds.feedburner.com/TheHackersNews
+        outlet: The Hacker News
+        max_articles: 1
+        filter:
+          skip_titles:                                     # vendor advice, predictions, webinars, round-ups
+            - '^(how|why|what|when|your)\b'
+            - '\bpredictions?\b'
+            - '\bwebinars?\b'
+            - '^\W*recap\b'
+            - '^threatsday\b'
+      - name: New Atlas Technology
+        url: https://newatlas.com/technology/index.rss
+        outlet: New Atlas
+        max_articles: 2
+        filter:
+          skip_titles: ['\breview\b']
+      - name: MIT News AI
+        url: https://news.mit.edu/rss/topic/artificial-intelligence2
+        outlet: MIT News
+        max_articles: 1
+        max_age_hours: 96          # publishes about once a day or less
+        full_text: true            # the feed carries the whole article
+        filter:
+          skip_categories: [Startups]   # alumni company profiles, not research
+        note: MIT's own news office, reporting on MIT's own research.
+      - name: Tech Xplore AI
+        url: https://techxplore.com/rss-feed/machine-learning-ai-news/
+        outlet: Tech Xplore
+        max_articles: 2
+        page_user_agent: pocket-news   # its pages put a browser check in front of browsers
+        filter:
+          skip_categories: [Policy & Society, Business, Security]
+      - name: IEEE Spectrum AI
+        url: https://spectrum.ieee.org/feeds/topic/artificial-intelligence.rss
         outlet: IEEE Spectrum
-      - name: Engadget
-        url: https://www.engadget.com/rss.xml
-        outlet: Engadget
-      - name: Wired
-        url: https://www.wired.com/feed/rss
-        outlet: Wired
-
-  - name: Science
-    max_articles: 5
-    feeds:
-      - name: NASA
-        url: https://www.nasa.gov/news-release/feed/
-        outlet: NASA
-        note: Primary source; U.S. government works are in the public domain.
-      - name: Quanta Magazine
-        url: https://www.quantamagazine.org/feed/
-        outlet: Quanta Magazine
-      - name: Ars Technica Science
-        url: https://feeds.arstechnica.com/arstechnica/science
-        outlet: Ars Technica
-        full_text: true
-      - name: BBC Science
-        url: https://feeds.bbci.co.uk/news/science_and_environment/rss.xml
-        outlet: BBC News
-        allsides: {rating: Center, source: "https://www.allsides.com/media-bias/ratings", checked: 2026-12-17}
-        adfontes: {reliability: 43.39, bias: -1.27, source: "https://adfontesmedia.com/bbc-bias-and-reliability/", checked: 2026-12-17}
+        max_articles: 1
+        max_age_hours: 96
+        filter:
+          skip_categories: [Technology-policy]
+          skip_titles: ['\bpolic(y|ies)\b', '\bregulations?\b', '\bcompels?\b', '\blegislat']
 
   - name: Play
     max_articles: 5

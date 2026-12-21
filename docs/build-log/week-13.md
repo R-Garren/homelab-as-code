@@ -1,6 +1,6 @@
 # Week 13: finish Pocket News, then the server cleanup
 
-**Date:** 19 Dec 2026 · **Status:** in progress. A4 done: the WireGuard revoke fix (PR #13) is tested on the test VM and on production since 19 Dec. A5 and A6 (the Portainer socket gap and `portainer_stacks` in `--check`) are fixed (PR #15), tested on the test VM, and on production since 19 Dec. B1 (docs catch-up) merged (PR #16). B9 adds CI for the news code and the stacks (PR #17), no server change. B10 adds tests in `tests/` that CI runs, no server change. A7 (Pocket News small items, PR #19) is tested on the test VM, and on production since 20 Dec 08:50; its first morning build on 21 Dec passed. A8 releases `v2.3.0` and tags `week-13` (PR #20). B3 (apt `lock_timeout`) is tested on the test VM, including two runs from zero; not yet on production
+**Date:** 19 Dec 2026 · **Status:** in progress. A4 done: the WireGuard revoke fix (PR #13) is tested on the test VM and on production since 19 Dec. A5 and A6 (the Portainer socket gap and `portainer_stacks` in `--check`) are fixed (PR #15), tested on the test VM, and on production since 19 Dec. B1 (docs catch-up) merged (PR #16). B9 adds CI for the news code and the stacks (PR #17), no server change. B10 adds tests in `tests/` that CI runs, no server change. A7 (Pocket News small items, PR #19) is tested on the test VM, and on production since 20 Dec 08:50; its first morning build on 21 Dec passed. A8 releases `v2.3.0` and tags `week-13` (PR #20). B3 (apt `lock_timeout`) is tested on the test VM, including two runs from zero, and on production since 21 Dec. C1 (Pocket News: Financial and Technology refocused, Science removed) is tested on the test VM; not yet on production
 
 Part A finishes Pocket News (Week 12's open items); part B is the rest of the server cleanup, one change per day, test VM first. Pocket News' own Week 13 items so far (issue No. 3, the date-first title, the X4 on CrossInk 2.0.0) are recorded in the [Week 12 build log](week-12.md).
 
@@ -328,7 +328,7 @@ Branch `release-v2.3.0`, 21 Dec. Docs only, no server change.
 
 ## B3: apt `lock_timeout`
 
-Branch `fix-apt-lock-timeout`, 21 Dec. Server change: `playbooks/site.yml`. Tested on the test VM; not yet on production.
+Branch `fix-apt-lock-timeout`, 21 Dec. Server change: `playbooks/site.yml`. Tested on the test VM; merged 21 Dec (PR #21, `c51b980`) and on production since 21 Dec, about 10:50 ([below](#b3-on-production-21-dec-about-1050)).
 
 ### The problem
 
@@ -402,6 +402,84 @@ Checkpoint `13-before-b3-zero` was taken first. The restored VM's clock showed U
 
 `playbooks/site.yml` (a comment with the setting); the [base](../../roles/base/README.md) and [docker](../../roles/docker/README.md) role READMEs; [restore.md](../runbooks/restore.md) Part 2 step 1; [disaster-recovery.md](../runbooks/disaster-recovery.md) (the measured wait); the [Week 11 build log](week-11.md)'s note, marked done.
 
+### B3 on production (21 Dec, about 10:50)
+
+Run by me; results as I reported them.
+
+- **Dry run** (`site.yml --check --diff`): `ok=71 changed=1`, only the known false positive in `docker : Download Docker's GPG key`.
+- **The real run:** `ok=71 changed=1 failed=0`, 1 m 16 s. The change was the package upgrade, which the dry run didn't show (a dry run doesn't refresh the apt cache): 5 Kerberos libraries, 1.22.1-2ubuntu4.3 → 4.4, at 10:50:29. The apt history shows `DPkg::Lock::Timeout=600`.
+- **After:** Docker 29.10.2 (unchanged), six containers up, 0 failed units, no reboot needed.
+
 ### Open item from B3
 
 - **B12: downloads without retries.** `portainer : Run the Portainer container` pulls its image inside the task, with no retries, and its `no_log` (the container's env holds the setup token) hides a failed pull: run 1 above showed only "censored". The `backup` role's `alpine` pull and `docker : Download Docker's GPG key` have no retries either. Idea: a separate `docker_image` pull task before "Run the Portainer container", with `retries`/`until` and without `no_log` (an image pull holds no secret), and the same for the other two. Not in this change.
+
+## C1: Financial and Technology refocused, Science removed
+
+Branch `news-c1-sections`, 21 Dec. Server change: the `news` stack (`stacks/news/`), through Portainer's Git poll after the merge.
+
+**My decision, 21 Dec 15:13: C1 and C2 both go to production today,** after B3 this morning, so the 22 Dec paper has them. A conscious exception to one server change per day. The rest of the rules stand: a test build on the test VM, my check on the X4, CI green, and I merge. Merge cutoff 22:00.
+
+### The problem
+
+Financial and Technology read like more Politics. Both took the newest items, round-robin, from general feeds (NPR, BBC, CBS, Wired and others), and nothing filtered by topic. I asked for Financial to be the stock market, crypto and a little policy where it touches markets, Technology to be security, AI and new products, and Science to go.
+
+### The sections (approved 21 Dec)
+
+30 articles: the lead 1, Politics 9 (unchanged), Financial 7, Technology 8, Play 5. The feeds, caps and filters are in [`paper.yaml`](../../stacks/news/paper.yaml) and [ADR 0010](../adr/0010-pocket-news.md#2-source-selection).
+
+- **Financial:** ABC News Business 2 (AP's market stories only), Decrypt 1 (no AI stories), Cointelegraph 1, BBC Business 3, Federal Reserve 1. At most two crypto stories a day. Dropped: NPR Business, CBS News MoneyWatch.
+- **Technology:** Help Net Security 2, The Hacker News 1, New Atlas Technology 2, MIT News AI 1, Tech Xplore AI 2, IEEE Spectrum AI 1. Dropped: Ars Technica, TechCrunch, IEEE Spectrum (all topics), Engadget, Wired.
+- **Science:** removed (NASA, Quanta Magazine, Ars Technica Science, BBC Science).
+- **A short section is fine** (decided 21 Dec): a morning that can't fill Financial or Technology prints fewer articles, never general news. Without an ABC market story or a Fed release (weekends, holidays), Financial is BBC 3 and crypto 2.
+
+### Research (21 Dec, from WSL)
+
+Every feed was fetched with the build's own code and user agent, and one article page from each was downloaded with `curl`, once with a Chrome user agent (what Calibre's browser sends) and once with the build's `PocketNews/1.0`.
+
+- **All the approved feeds answered.** ABC's old `abcnews.go.com` address redirects to `abcnews.com`.
+- **ABC's market stories:** 3 matching headlines in 5 days (Thu 17 and Fri 18 Dec), for example "How major US stock indexes fared Thursday 12/17/2026", published at 02:26 ET, in time for 04:30. No Friday market story was in the feed, so a Monday paper has none (Friday's would be outside 36 hours). I decided against a 72-hour window for ABC.
+- **Tech Xplore:** its article pages answered a browser user agent with HTTP 403 and a Cloudflare "Checking your connection" page, and the build's agent with the full article. Approved: `page_user_agent: pocket-news` for that feed.
+- **BleepingComputer** (my first choice for security): the same browser check on its article pages. I chose to replace it rather than work around a block, with **Help Net Security**, whose pages answered both agents. SecurityWeek and Dark Reading answered both with 403; The Register's security feed had nothing in the last 36 hours.
+- **The Hacker News** answered both agents. Its feed has no categories, and its vendor posts are marked only on the article page ("a contributed piece from one of our valued partners"), so its filter goes by headline.
+- **Filters checked on whole feeds** (any age), with the finished code:
+  - **Help Net Security:** its "Industry news" (vendor press releases) and "Reviews" (book reviews) categories exist (their category feeds); "Product showcase", "Sponsored" and "Webinars" don't (404), so they're not in the filter. Its regular "Week in review", "New infosec products of the week/month" and "Cybersecurity jobs available right now" posts exist (found by search; none was in the live feed). On the main feed plus those two category feeds: 20 of 30 left out, all 10 press releases and all 10 reviews; all 10 main-feed items kept. Whether the main feed carries Industry news at all is unverified.
+  - **IEEE Spectrum AI:** 3 of 30 left out: "The Top 6 Tech Policy Stories of 2026" and "Humans Have Rights. Machines Do Not." (category `Technology-policy`), and "California Compels Big Tech to Label Media to Reveal Deepfakes" (headline). `\blaws?\b` was left out of the headline patterns so "scaling laws" and "Moore's Law" stay (decided 21 Dec).
+  - **MIT News AI:** 2 of 50 left out by its `Startups` category: two alumni company profiles, neither research.
+  - **The Hacker News:** 5 of 50 left out: three vendor posts (advice and predictions) and its two weekly round-ups. "Rebuild the planet", a first-person essay, gets through; accepted.
+- **Ratings:** no AllSides or Ad Fontes rating was found for Decrypt or Cointelegraph by web search; AllSides refuses automated requests, so a check on its site by hand is still to do. The glossary says "No AllSides or Ad Fontes rating found (searched 21 Dec 2026)".
+- **Unverified at the time:** that the live feeds answer from the server's address (only checked from WSL and, in the test build, from the test VM).
+
+### Code (`build.py`, the recipe, `paper.yaml`)
+
+1. **Per-feed `filter`:** `keep_titles`, `skip_titles` (regular expressions, case ignored) and `skip_categories` (exact, case ignored), after the paper's skip rules. `check` refuses an unknown key, a bad pattern or anything but a list of strings. `plan` now lists every item left out, with the reason (`filter: …`, `printed on …`, or a skip rule).
+2. **Per-feed `max_age_hours`,** from 1 to 168 (the paper's own setting is now checked too). 96 for MIT News AI and IEEE Spectrum AI, which publish about once a day or less.
+3. **A memory of printed articles:** `state.json` keeps each issue's article addresses and headline keys under `printed`, for 8 days (longer than the longest window), the lead included. A build leaves out what an earlier day printed, never its own day's articles, so `build --force` rebuilds an issue as it was. Only a successful library build writes it; a `--no-library` test build reads it and leaves it alone; an old `state.json` without the key works. The build logs `memory: leaving out articles printed on N earlier day(s), …`.
+4. **Feed times read as UTC:** `to_items` used `time.mktime` on feedparser's `published_parsed`, which is UTC. In the container (TZ America/New_York) every article looked 5 hours newer (4 in summer), so "36 hours" was really 41. It's `calendar.timegm` now (`published_at`). On 21 Dec it changed little: Fox News Politics went from 25 to 23 items in the window.
+5. **`page_user_agent: pocket-news`:** the recipe fetches that feed's pages with a plain request and the build's user agent, not by changing Calibre's shared browser (articles download three at a time). Images still come through Calibre.
+
+### Tests
+
+`tests/test_build_feeds.py` (new, 34 tests): `check` on each new setting; `filter_reason`, and `paper.yaml`'s real filters against real headlines (ABC, The Hacker News, Help Net Security, IEEE Spectrum AI, MIT News AI); a feed's own window; feed times with `TZ=America/New_York`, winter and summer; the memory (an old `state.json`, malformed entries, `build --force` on the same day, a rebuild replacing the day, pruning, other keys kept); `make_plan` with fake feeds: yesterday's articles and lead stay out, the lead moves to the next story, a moved story is caught by its headline, Politics stays 3/3/3. All 104 tests pass. **Red check:** with `time.mktime` back, the three time zone tests failed (09:30 UTC read as 14:30).
+
+### On the test VM (21 Dec, about 15:45 EST)
+
+A throwaway image `pocket-news-test:news-c1-sections` from the branch's commit, and a one-off container with the stack's settings (read-only root, 512 MB tmpfs `/tmp`, `cap_drop: ALL`, `no-new-privileges`, the status folder read-only); the `news` stack untouched. Its `/library` was a throwaway folder holding a made-up `state.json` that marked two of the day's real headlines as printed on 20 Dec: the lead ("Ukrainians in 'tormented city' see life upended by Russian strikes", BBC) and a Politics item (ABC).
+
+- **`build --no-library --out`:** exit 0 in 75 s, three passes. The log: `memory: leaving out articles printed on 1 earlier day(s), 2026-12-20 to 2026-12-20`; `done: 2026-12-21 Monday, 25 articles, 0 failed feed(s), 29 skipped`.
+- **The memory:** neither seeded headline is in the book; the lead moved to BBC World's next story. `state.json`'s checksum was the same after the build.
+- **Pages:** every new outlet in the book came through in full (IEEE Spectrum AI and ABC News Business had no article that day): Help Net Security, The Hacker News, New Atlas, MIT News, Tech Xplore (two articles, 1,305 and 677 words, with images: `page_user_agent` works), Decrypt, Cointelegraph, BBC. One New Atlas page failed on pass 1 with an SSL handshake timeout (not a 403) and was replaced.
+- **Why 25, not 30:** Financial had 5 (no ABC market story, no Fed release on a Monday); Politics was trimmed to 2/2/2 after a Hill page failed with HTTP 403 on the last pass (two Kotaku pages also failed with 403 and were replaced). Both are known behaviour, not C1.
+- **`verify`:** "OK: every check passed": `2026-12-21 Monday`, Contents Today's Reading | My Day | Lead Story | Politics | Financial | Technology | Play | Glossary of Sources, 25 articles, Politics 2/2/2, no fonts.
+- My Day said "homelab unavailable": the VM's `status.json` was 6 hours old (the VM had been off). Expected on the VM.
+- **Seen, not changed:** ABC News Politics carried AP sports stories that day (the Chicago Bears, Jerry Jones' Cowboys, Sam Darnold), and one was printed in Politics. Politics wasn't part of C1.
+- **On the X4:** PENDING
+
+### Docs
+
+[ADR 0010](../adr/0010-pocket-news.md) (amended: the order of the paper, the counts, the source table, what was left out, the per-feed filters, the memory, the time zone fix, `page_user_agent`); the [runbook](../runbooks/pocket-news.md) (the per-feed settings, "No story twice", the log filter); [`tests/README.md`](../../tests/README.md).
+
+### Open items from C1
+
+- **Recheck Decrypt and Cointelegraph on allsides.com and adfontesmedia.com by hand;** web search found no rating.
+- **ABC News Politics and sports stories** (above): watch it; a `skip_categories` or a headline filter could fix it in a later item.

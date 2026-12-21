@@ -1,6 +1,6 @@
 # Week 13: finish Pocket News, then the server cleanup
 
-**Date:** 19 Dec 2026 · **Status:** in progress. A4 done: the WireGuard revoke fix (PR #13) is tested on the test VM and on production since 19 Dec. A5 and A6 (the Portainer socket gap and `portainer_stacks` in `--check`) are fixed (PR #15), tested on the test VM, and on production since 19 Dec. B1 (docs catch-up) merged (PR #16). B9 adds CI for the news code and the stacks (PR #17), no server change. B10 adds tests in `tests/` that CI runs, no server change. A7 (Pocket News small items, 20 Dec) is tested on the test VM, not yet on production
+**Date:** 19 Dec 2026 · **Status:** in progress. A4 done: the WireGuard revoke fix (PR #13) is tested on the test VM and on production since 19 Dec. A5 and A6 (the Portainer socket gap and `portainer_stacks` in `--check`) are fixed (PR #15), tested on the test VM, and on production since 19 Dec. B1 (docs catch-up) merged (PR #16). B9 adds CI for the news code and the stacks (PR #17), no server change. B10 adds tests in `tests/` that CI runs, no server change. A7 (Pocket News small items, PR #19) is tested on the test VM, and on production since 20 Dec 08:50; its first morning build on 21 Dec passed. A8 releases `v2.3.0` and tags `week-13` (PR #20)
 
 Part A finishes Pocket News (Week 12's open items); part B is the rest of the server cleanup, one change per day, test VM first. Pocket News' own Week 13 items so far (issue No. 3, the date-first title, the X4 on CrossInk 2.0.0) are recorded in the [Week 12 build log](week-12.md).
 
@@ -273,8 +273,8 @@ Removed now, as decided 19 Dec, without waiting for 26 Dec. The same-day match i
 
 ### Kotaku and The Hill
 
-- **Kotaku: kept** (my decision, 20 Dec). Its pages refuse Calibre from the test VM: in test build (a) below, each of the three passes picked one Kotaku article and each failed (the feed itself was fine, 20 items), so the paper went out with 29 articles. A probe from WSL (not the build's user agents) also got 403 on three Kotaku pages. On prod, 19 Dec: two Kotaku pages failed and were replaced on the next pass ([Week 12 log](week-12.md)). 20 Dec 04:30 on prod (one read-only `ssh` call): one pass, no failed page, Kotaku's feed ok (20 items); whether a Kotaku article was in that paper is unverified. Prod's `docker logs` start at the container's last restart, so older mornings weren't in it. The WSL probe's alternatives (Eurogamer, PC Gamer) are noted for a later look.
-- **The Hill: still watching.** 20 Dec on prod: feed ok (15 items), no failed page; none on 18 or 19 Dec either (Week 12 log).
+- **Kotaku: kept** (my decision, 20 Dec). Its pages refuse Calibre from the test VM: in test build (a) below, each of the three passes picked one Kotaku article and each failed (the feed itself was fine, 20 items), so the paper went out with 29 articles. A probe from WSL (not the build's user agents) also got 403 on three Kotaku pages. On prod, 19 Dec: two Kotaku pages failed and were replaced on the next pass ([Week 12 log](week-12.md)). 20 Dec 04:30 on prod (one read-only `ssh` call): one pass, no failed page, Kotaku's feed ok (20 items); whether a Kotaku article was in that paper is unverified. Prod's `docker logs` start at the container's last restart, so older mornings weren't in it. The WSL probe's alternatives (Eurogamer, PC Gamer) are noted for a later look. **21 Dec on prod:** one Kotaku page refused with HTTP 403 on pass 1 and was replaced ([below](#a7-on-production-20-and-21-dec)).
+- **The Hill: still watching.** 20 Dec on prod: feed ok (15 items), no failed page; none on 18 or 19 Dec either (Week 12 log). **21 Dec on prod:** feed ok (15 items), two pages refused with HTTP 403 on pass 1, both replaced ([below](#a7-on-production-20-and-21-dec)).
 
 ### Tests
 
@@ -295,3 +295,33 @@ Removed now, as decided 19 Dec, without waiting for 26 Dec. The same-day match i
 - **(b1) A stuck build:** `scheduler.run_build(..., limit=20)` stopped it during pass 2's `ebook-convert`. Two seconds later only `tini`, `sh` and the listing ran in the container (no `build.py`, `ebook-convert` or `calibre-parallel`), and `/tmp` held only `calibre-config` and `pocket-news/build.lock`.
 - **(b2) A pass timeout** (`PASS_LIMIT` patched to 5 s): `build failed: ebook-convert was stopped after 5 s` (pass 1, so nothing to fall back to). `run_calibre` kills only `ebook-convert`; three seconds after the build ended, Calibre's `calibre-parallel` worker was gone too, so it exits on its own and `run_calibre` needs no group of its own.
 - **Clean-up:** `/tmp/pn-test` and the images `pocket-news-test:news-a7` and `pocket-news-test:news-week13-checks` (a leftover from 19 Dec) deleted. No `site.yml` run, no change to the VM's stacks.
+
+### A7 on production (20 and 21 Dec)
+
+PR #19 merged 20 Dec (`244ce1c`). Portainer's Git poll redeployed the `news` stack on prod at 08:50; no `site.yml` run, no other server change that day.
+
+**The 21 Dec 04:30 build**, the first real build on the new code (as I reported it, 09:33):
+
+- `done: 2026-12-21 Monday, 30 articles, 0 failed feed(s), 10 skipped`, exit code 0.
+- `cover_redrawn: True`, 17 images kept, 0 articles trimmed. No `X4-SAFETY`, `VERIFY` or `balance:` line.
+- My Day on page 2 with 0 CHECK; homelab status from 04:20:08, all OK; weather 3 lines, 0 alerts.
+- Pass 1: 3 article pages failed (The Hill 2, Kotaku 1); pass 2 replaced them, and no failure was logged after it. Both feeds ok (The Hill 15 items, Kotaku 20).
+- **On the X4:** everything looks good.
+
+**Why the pages failed** (one read-only `ssh` call, 21 Dec: `docker logs news` for the build, the traceback under each `Failed to download article` line): all three are `HTTP Error 403: Forbidden` in `pn_download` (line 113 of the recipe), so the sites refused the pages; none is a recipe error (`pn_article`).
+
+| Outlet | Article | Error |
+| --- | --- | --- |
+| The Hill | Trump calls lame-duck period one of history's 'most productive Legislative Sessions' | HTTP 403 in `pn_download` |
+| The Hill | GOP rep on potential US operations in Cuba: 'I'll leave that to Marco Rubio' | HTTP 403 in `pn_download` |
+| Kotaku | Yakuza Boss Regrets How Recent Comments About Female Players Were Interpreted, … | HTTP 403 in `pn_download` |
+
+**Unverified:** whether a Kotaku article was in the paper. `paper.yaml` unchanged: Kotaku and The Hill both kept and watched.
+
+## A8: release v2.3.0
+
+Branch `release-v2.3.0`, 21 Dec. Docs only, no server change.
+
+- **Release `v2.3.0`** covers `v2.2.0..main`: PRs #9–#19 and this one (formatting round 1, My Day, the date-first title, A4, A5/A6, B1, B9, B10, A7). Tags `v2.3.0` and `week-13` go on this PR's merge commit, made by me after the merge, with the release notes on GitHub. `week-13` marks the release; Part B (B2–B8, B11) continues on this page.
+- **README:** the "Release notes" link at the top pointed to v2.1.0; it now points to v2.3.0. The Roadmap gets v2.2.0 and v2.3.0 lines, and the week-by-week list a Week 13 line.
+- **This page:** A7 on production (above).

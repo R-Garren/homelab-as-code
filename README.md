@@ -10,7 +10,7 @@
 ![Ubuntu Server 26.04 LTS](https://img.shields.io/badge/Ubuntu_Server-26.04_LTS-E95420?logo=ubuntu&logoColor=white)
 ![Ansible](https://img.shields.io/badge/Ansible-core_2.21-EE0000?logo=ansible&logoColor=white)
 
-[Quick start](#quick-start) · [Architecture](#architecture) · [Maintenance](#maintenance) · [Documentation](#documentation) · [Release notes](https://github.com/R-Garren/homelab-as-code/releases/tag/v2.1.0)
+[Quick start](#quick-start) · [Architecture](#architecture) · [Maintenance](#maintenance) · [Documentation](#documentation) · [Release notes](https://github.com/R-Garren/homelab-as-code/releases/tag/v2.3.0)
 
 </div>
 
@@ -157,11 +157,12 @@ Every control, how to check it on a running server, and the risks accepted along
 
 - [x] **v2.0.0**: Pi-hole, Unbound, Nginx Proxy Manager and Portainer, built by Ansible, in production on 28 Nov 2026 ([release notes](https://github.com/R-Garren/homelab-as-code/releases/tag/v2.0.0))
 - [x] **v2.1.0**: WireGuard remote access, in production on 5 Dec 2026 ([release notes](https://github.com/R-Garren/homelab-as-code/releases/tag/v2.1.0))
-- [x] **Week 12:** Pocket News, a daily EPUB newspaper from balanced, fact-reporting RSS feeds, served over OPDS to an e-reader ([build log](docs/build-log/week-12.md), [ADR 0010](docs/adr/0010-pocket-news.md))
+- [x] **v2.2.0**: Pocket News, a daily EPUB newspaper from balanced, fact-reporting RSS feeds, served over OPDS to an e-reader, in production on 17 Dec 2026 ([release notes](https://github.com/R-Garren/homelab-as-code/releases/tag/v2.2.0), [build log](docs/build-log/week-12.md), [ADR 0010](docs/adr/0010-pocket-news.md))
+- [x] **v2.3.0**: Pocket News' My Day page and formatting, the WireGuard revoke and Portainer socket fixes, a dry run that works on production, CI for the news code and `tests/` ([release notes](https://github.com/R-Garren/homelab-as-code/releases/tag/v2.3.0), [build log](docs/build-log/week-13.md), [ADR 0011](docs/adr/0011-homelab-status-file.md))
 - [ ] **Later:** network segmentation with VLANs as a separate project ([segmentation plan](docs/network/segmentation-plan.md))
 
 <details>
-<summary>The 12-week build, week by week</summary>
+<summary>The build, week by week</summary>
 
 - [x] Week 0: Map the home network, re-address the LAN, remove double NAT ([docs](docs/network/))
 - [x] Week 1: Foundations: control node, test VM, repo ([build log](docs/build-log/week-01.md))
@@ -175,7 +176,8 @@ Every control, how to check it on a running server, and the risks accepted along
 - [x] Week 9: Nightly backups, `ansible-lint` in CI and a disaster-recovery drill: RTO 5 m 13 s ([build log](docs/build-log/week-09.md), [ADR 0008](docs/adr/0008-backups.md))
 - [x] Week 10: Production cutover and v2.0.0 ([build log](docs/build-log/week-10.md), [cutover runbook](docs/runbooks/cutover.md))
 - [x] Week 11: WireGuard remote access and v2.1.0 ([build log](docs/build-log/week-11.md), [ADR 0009](docs/adr/0009-wireguard-remote-access.md))
-- [x] Week 12: Pocket News ([build log](docs/build-log/week-12.md), [ADR 0010](docs/adr/0010-pocket-news.md))
+- [x] Week 12: Pocket News and v2.2.0 ([build log](docs/build-log/week-12.md), [ADR 0010](docs/adr/0010-pocket-news.md))
+- [ ] Week 13 (in progress): Pocket News finished, server fixes, CI and tests, and v2.3.0; the rest of the server cleanup continues ([build log](docs/build-log/week-13.md), [ADR 0011](docs/adr/0011-homelab-status-file.md))
 
 </details>
 

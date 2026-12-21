@@ -473,7 +473,7 @@ A throwaway image `pocket-news-test:news-c1-sections` from the branch's commit, 
 - **`verify`:** "OK: every check passed": `2026-12-21 Monday`, Contents Today's Reading | My Day | Lead Story | Politics | Financial | Technology | Play | Glossary of Sources, 25 articles, Politics 2/2/2, no fonts.
 - My Day said "homelab unavailable": the VM's `status.json` was 6 hours old (the VM had been off). Expected on the VM.
 - **Seen, not changed:** ABC News Politics carried AP sports stories that day (the Chicago Bears, Jerry Jones' Cowboys, Sam Darnold), and one was printed in Politics. Politics wasn't part of C1.
-- **On the X4:** PENDING
+- **On the X4 (as I reported it):** "The X4 works and looks good."
 
 ### Docs
 

@@ -113,7 +113,7 @@ Dec  5 11:44:52 dnsmasq[52]: gravity blocked pagead2.googlesyndication.com is 0.
 
 - **v2.1.0 follow-ups:** a WireGuard row in the GitHub profile README, and a short LinkedIn post.
 - **Later, each on its own day:**
-  - `lock_timeout` on the `base` role's apt task, so a fresh install's first updates don't fail the run. Time a from-zero run on a fresh install afterwards.
+  - ~~`lock_timeout` on the `base` role's apt task, so a fresh install's first updates don't fail the run. Time a from-zero run on a fresh install afterwards.~~ **Done 21 Dec 2026 (B3):** `lock_timeout: 600` for every apt task, through `module_defaults` in `site.yml` ([Week 13 build log](week-13.md#b3-apt-lock_timeout)).
   - Limit what VPN phones reach: an nftables filter in the container (for example only the server's 53, 80 and 443) instead of the whole LAN.
   - Per-phone names in Pi-hole would need a route to `10.13.13.0/24` instead of NAT.
   - Bump the WireGuard image digest from time to time; the tag is rebuilt every few weeks.

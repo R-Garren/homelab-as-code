@@ -8,6 +8,7 @@ Installs Docker Engine and the Compose plugin from Docker's official apt reposit
 - ansible-core 2.21 or later on the control node.
 - Privilege escalation: apply the role with `become: true`.
 - Apply it after the `base` role, so the host is patched and firewalled first.
+- **apt lock wait:** its four `ansible.builtin.apt` tasks wait up to 10 minutes for the apt and dpkg locks, through the `module_defaults` entry in `playbooks/site.yml` (see the [base role](../base/README.md#requirements)). Run from another playbook, they get the default 60 s.
 
 ## What it does
 

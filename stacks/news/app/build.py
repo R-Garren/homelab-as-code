@@ -14,6 +14,7 @@ banners, page order) -> verify -> calibredb add -> delete old issues.
 """
 
 import argparse
+import calendar
 import datetime as dt
 import fcntl
 import html
@@ -62,6 +63,20 @@ ALLSIDES = {
     "Lean Right": "right", "Right": "right",
 }
 BUCKETS = ("left", "center", "right")
+
+# Per-feed settings in paper.yaml (ADR 0010).
+# filter: a feed's own rules, on top of the paper's skip rules. Titles are regular
+# expressions (case ignored); categories must match a feed item's category exactly
+# (case ignored).
+FEED_FILTER_KEYS = ("keep_titles", "skip_titles", "skip_categories")
+# max_age_hours, for the paper or one feed: at most a week, so the memory of printed
+# articles (PRINTED_KEEP_DAYS) always outlasts the longest window.
+MAX_AGE_LIMIT_HOURS = 7 * 24
+PRINTED_KEEP_DAYS = 8
+# page_user_agent: who downloads the feed's article pages. "browser" is Calibre's own
+# browser (a common browser's user agent); "pocket-news" is a plain request with
+# USER_AGENT, for sites that serve it but put a browser check in front of browsers.
+PAGE_USER_AGENTS = ("browser", "pocket-news")
 BUCKET_LABEL = {"left": "Left / Lean Left", "center": "Center", "right": "Lean Right / Right"}
 
 COVER_SIZE = (480, 800)
@@ -107,6 +122,32 @@ def whole_number(v):
     return isinstance(v, int) and not isinstance(v, bool)
 
 
+def age_ok(v):
+    """A max_age_hours: a number (not a bool) from 1 hour to MAX_AGE_LIMIT_HOURS."""
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and 1 <= v <= MAX_AGE_LIMIT_HOURS
+
+
+def check_filter(flt):
+    """Problems with one feed's `filter`; an empty list means it's usable."""
+    if not isinstance(flt, dict) or not flt:
+        return [f"filter must be a mapping with one or more of {', '.join(FEED_FILTER_KEYS)}"]
+    errors = []
+    for key, value in flt.items():
+        if key not in FEED_FILTER_KEYS:
+            errors.append(f"filter: unknown key {key!r} (use {', '.join(FEED_FILTER_KEYS)})")
+            continue
+        if not isinstance(value, list) or not value or not all(isinstance(v, str) and v.strip() for v in value):
+            errors.append(f"filter.{key} must be a list of one or more non-empty strings")
+            continue
+        if key.endswith("_titles"):
+            for pat in value:
+                try:
+                    re.compile(pat)
+                except re.error as e:
+                    errors.append(f"filter.{key}: bad pattern {pat!r}: {e}")
+    return errors
+
+
 def check_paper(paper):
     """Return a list of problems; empty means paper.yaml is usable."""
     errors = []
@@ -130,6 +171,8 @@ def check_paper(paper):
              f"schedule.{key} must be HH:MM")
     need(whole_number(paper.get("keep_issues")) and paper["keep_issues"] >= 1,
          "keep_issues must be a whole number, at least 1")
+    need(age_ok(paper.get("max_age_hours", 36)),
+         f"max_age_hours must be a number of hours from 1 to {MAX_AGE_LIMIT_HOURS}")
     for kind in ("url_patterns", "title_patterns"):
         for pat in paper.get("skip", {}).get(kind, []):
             try:
@@ -170,6 +213,14 @@ def check_paper(paper):
             need(isinstance(rel, (int, float)) and 0 <= rel <= 64, f"{where}: Ad Fontes reliability must be 0-64")
             need(isinstance(bias, (int, float)) and -42 <= bias <= 42, f"{where}: Ad Fontes bias must be -42 to 42")
             need(f_.get("source") and f_.get("checked"), f"{where}: Ad Fontes score needs source and checked")
+        if "max_age_hours" in feed:
+            need(age_ok(feed["max_age_hours"]),
+                 f"{where}: max_age_hours must be a number of hours from 1 to {MAX_AGE_LIMIT_HOURS}")
+        if "page_user_agent" in feed:
+            need(feed["page_user_agent"] in PAGE_USER_AGENTS,
+                 f"{where}: page_user_agent must be one of {', '.join(PAGE_USER_AGENTS)}")
+        if "filter" in feed:
+            errors.extend(f"{where}: {e}" for e in check_filter(feed["filter"]))
         for kind, rating in (("AllSides", a), ("Ad Fontes", f_)):
             if not rating:
                 continue
@@ -264,21 +315,48 @@ def skip_reason(item, rules):
     return None
 
 
+def filter_reason(item, flt):
+    """Why a feed's own `filter` leaves this item out, or None to keep it."""
+    if not flt:
+        return None
+    keep = flt.get("keep_titles")
+    if keep and not any(re.search(pat, item["title"], re.I) for pat in keep):
+        return "filter: title matches none of keep_titles"
+    cats = {c.strip().lower() for c in item.get("categories", [])}
+    for cat in flt.get("skip_categories", []):
+        if cat.strip().lower() in cats:
+            return f"filter: category {cat}"
+    for pat in flt.get("skip_titles", []):
+        if re.search(pat, item["title"], re.I):
+            return f"filter: title matches {pat}"
+    return None
+
+
+def published_at(stamp):
+    """feedparser's published_parsed -> an aware UTC datetime, or None.
+
+    feedparser gives the time in UTC as a struct_time. calendar.timegm reads it as UTC;
+    time.mktime would read it as local time, and the container runs in New York, which
+    made every article look 5 hours newer (4 in summer)."""
+    if not stamp:
+        return None
+    return dt.datetime.fromtimestamp(calendar.timegm(stamp), dt.timezone.utc)
+
+
 def to_items(entries, feed, section, paper, now):
     """Feed entries -> printable items, newest rules applied, skipped ones dropped."""
-    import time as _time
-
-    max_age = dt.timedelta(hours=float(paper.get("max_age_hours", 36)))
+    hours = feed.get("max_age_hours", paper.get("max_age_hours", 36))
+    max_age = dt.timedelta(hours=float(hours))
     rules = paper.get("skip", {})
+    flt = feed.get("filter")
+    page_agent = USER_AGENT if feed.get("page_user_agent") == "pocket-news" else None
     items, skipped = [], []
     for e in entries:
         url = e.get("link") or ""
         title = plain_text(e.get("title", ""), limit=300)
         if not url.startswith(("http://", "https://")) or not title:
             continue
-        stamp = e.get("published_parsed") or e.get("updated_parsed")
-        published = (dt.datetime.fromtimestamp(_time.mktime(stamp), dt.timezone.utc)
-                     if stamp else None)
+        published = published_at(e.get("published_parsed") or e.get("updated_parsed"))
         content = ""
         if feed.get("full_text") and e.get("content"):
             content = e["content"][0].get("value", "")
@@ -296,9 +374,11 @@ def to_items(entries, feed, section, paper, now):
             "content": content,
             "allsides": (feed.get("allsides") or {}).get("rating"),
         }
+        if page_agent:
+            item["page_user_agent"] = page_agent    # the recipe downloads the page with it
         if published and now - published > max_age:
             continue
-        reason = skip_reason(item, rules)
+        reason = skip_reason(item, rules) or filter_reason(item, flt)
         if reason:
             skipped.append((item, reason))
             continue
@@ -357,10 +437,13 @@ def select_balanced(section, by_feed, seen):
     return ordered, {b: len(picks[b]) for b in BUCKETS}
 
 
-def make_plan(paper, date, issue, now=None, fetch=fetch_entries, exclude=frozenset()):
+def make_plan(paper, date, issue, now=None, fetch=fetch_entries, exclude=frozenset(), printed=None):
     """Fetch every feed and choose the day's articles. Never raises for one bad feed.
 
-    `exclude` holds article URLs that couldn't be downloaded in an earlier pass."""
+    `exclude` holds article URLs that couldn't be downloaded in an earlier pass.
+    `printed` maps the URLs and title keys of earlier issues' articles to the day they
+    were printed (printed_before); those are left out, the lead story included."""
+    printed = printed or {}
     now = now or dt.datetime.now(dt.timezone.utc)
     seen, failed, skipped_total = set(), [], []
     entries = {}
@@ -379,6 +462,14 @@ def make_plan(paper, date, issue, now=None, fetch=fetch_entries, exclude=frozens
             return []
         items, skipped = to_items(found, feed, section, paper, now)
         items = [i for i in items if i["url"] not in exclude]
+        fresh = []
+        for i in items:
+            day = printed.get(i["url"]) or printed.get(title_key(i["title"]))
+            if day:
+                skipped.append((i, f"printed on {day}"))
+            else:
+                fresh.append(i)
+        items = fresh
         skipped_total.extend({"section": section, "title": i["title"], "url": i["url"], "reason": r}
                              for i, r in skipped)
         return items
@@ -1960,6 +2051,48 @@ def read_state():
         return {"last_issue": 0}
 
 
+def _printed_days(state):
+    """state["printed"] as {date: [keys]}, skipping anything malformed (an old or hand-edited file)."""
+    days = {}
+    raw = state.get("printed")
+    if not isinstance(raw, dict):
+        return days
+    for day, keys in raw.items():
+        try:
+            d = dt.date.fromisoformat(str(day))
+        except ValueError:
+            continue
+        if isinstance(keys, list):
+            days[d] = [k for k in keys if isinstance(k, str) and k]
+    return days
+
+
+def printed_before(state, date, keep_days=PRINTED_KEEP_DAYS):
+    """{URL or title key: "YYYY-MM-DD"} for the articles of the issues printed in the
+    `keep_days` days before `date`. The day itself isn't included, so `build --force`
+    rebuilds an issue with its own articles. A state without "printed" gives {}."""
+    out = {}
+    for d, keys in sorted(_printed_days(state).items(), reverse=True):   # newest day wins
+        if date - dt.timedelta(days=keep_days) <= d < date:
+            for k in keys:
+                out.setdefault(k, d.isoformat())
+    return out
+
+
+def remember_printed(state, plan, date, keep_days=PRINTED_KEEP_DAYS):
+    """Record this issue's articles (the lead too) under its date, replacing an earlier build
+    of the same day, and forget days more than `keep_days` before the newest. In place."""
+    keys = []
+    for a in ([plan["lead"]] if plan.get("lead") else []) + [a for s in plan["sections"] for a in s["articles"]]:
+        keys += [a["url"], title_key(a["title"])]
+    days = _printed_days(state)
+    days[date] = keys
+    newest = max(days)
+    state["printed"] = {d.isoformat(): k for d, k in sorted(days.items())
+                        if d >= newest - dt.timedelta(days=keep_days)}
+    return state
+
+
 def write_state(state):
     os.makedirs(STATE_DIR, exist_ok=True)
     tmp = os.path.join(STATE_DIR, "state.json.tmp")
@@ -2100,7 +2233,7 @@ def cmd_plan(args):
             print(f"ERROR {e}")
         return 1
     date = dt.date.fromisoformat(args.date) if args.date else today(paper)
-    plan = make_plan(paper, date, issue=0)
+    plan = make_plan(paper, date, issue=0, printed=printed_before(read_state(), date))
     print(f"\n{plan['title']}  ({plan['article_count']} articles)")
     if plan["lead"]:
         print(f"\n{plan['lead_section']}\n  {plan['lead']['title']}  [{plan['lead']['outlet']}]")
@@ -2111,8 +2244,8 @@ def cmd_plan(args):
             print(f"  {a['title'][:90]}  [{a['outlet']}{extra}]")
     if plan["balance"]:
         print(f"\nBalance: {plan['balance']}")
-    print(f"\nSkipped as opinion, analysis or sponsored: {len(plan['skipped'])}")
-    for s in plan["skipped"][:40]:
+    print(f"\nLeft out (skip rules, feed filters, printed before): {len(plan['skipped'])}")
+    for s in plan["skipped"][:80]:
         print(f"  {s['section']}: {s['title'][:70]}  ({s['reason']})")
     if plan["failed_feeds"]:
         print(f"\nFailed feeds: {', '.join(f['feed'] for f in plan['failed_feeds'])}")
@@ -2157,7 +2290,11 @@ def cmd_build(args):
             issue = max([state.get("last_issue", 0)] +
                         [int(float(b.get("series_index") or 0)) for b in existing]) + 1
 
+        printed = printed_before(state, date)
         log(f"building {title}, issue {issue}")
+        if printed:
+            days = sorted(set(printed.values()))
+            log(f"memory: leaving out articles printed on {len(days)} earlier day(s), {days[0]} to {days[-1]}")
         state["last_attempt"] = dt.datetime.now(dt.timezone.utc).isoformat()
         work = tempfile.mkdtemp(prefix="build-", dir=WORK_ROOT)
         try:
@@ -2211,7 +2348,8 @@ def cmd_build(args):
                     log(f"pass {attempt}: not started, less than {MIN_PASS // 60} minutes left; "
                         "publishing the last pass without the missing article(s)")
                     break
-                new_plan = make_plan(paper, date, issue, fetch=cached_fetch, exclude=frozenset(exclude))
+                new_plan = make_plan(paper, date, issue, fetch=cached_fetch, exclude=frozenset(exclude),
+                                     printed=printed)
                 new_plan["my_day"] = my_day
                 if new_plan["article_count"] == 0:
                     raise RuntimeError("no articles at all; nothing to publish")
@@ -2286,6 +2424,8 @@ def cmd_build(args):
                 state.update(last_issue=issue, last_success=date.isoformat(),
                              last_result=f"ok: {plan['article_count']} articles, {len(warnings)} warning(s)",
                              failed_feeds=[f["feed"] for f in plan["failed_feeds"]])
+                # Only a library build is remembered; a --no-library test build never is.
+                remember_printed(state, plan, date)
                 write_state(state)
             log(f"done: {title}, {plan['article_count']} articles, "
                 f"{len(plan['failed_feeds'])} failed feed(s), {len(plan['skipped'])} skipped")

@@ -21,7 +21,21 @@ How to look after the daily paper from [ADR 0010](../adr/0010-pocket-news.md) (a
      adfontes: {reliability: 44.23, bias: -2.52, source: "https://adfontesmedia.com/christian-science-monitor-bias-and-reliability/", checked: 2026-12-17}
    ```
 
-   Read the ratings on allsides.com and adfontesmedia.com yourself; don't copy them from anywhere else. Add `full_text: true` only for a feed whose items carry the whole article and whose site refuses automated requests (Ars Technica).
+   Read the ratings on allsides.com and adfontesmedia.com yourself; don't copy them from anywhere else. Add `full_text: true` only for a feed whose items carry the whole article (MIT News AI).
+
+   A feed can also set (since 21 Dec 2026; `check` validates each one):
+
+   | Setting | What it does | Example in `paper.yaml` |
+   | --- | --- | --- |
+   | `max_articles` | The most articles this feed gives its section. The section's feeds take turns, in the order listed | ABC News Business: 2 |
+   | `max_age_hours` | The feed's own window instead of the paper's 36 hours, from 1 to 168. For feeds that publish about once a day or less | MIT News AI, IEEE Spectrum AI: 96 |
+   | `filter.keep_titles` | Only headlines matching one of these regular expressions (case ignored) | ABC News Business: AP's market stories |
+   | `filter.skip_titles` | Leaves out headlines matching one of these | The Hacker News: vendor advice, predictions, round-ups |
+   | `filter.skip_categories` | Leaves out items with one of these categories (exact match, case ignored). Look at the feed's real `<category>` values first | Tech Xplore: `Policy & Society`, `Business`, `Security` |
+   | `page_user_agent` | `pocket-news`: the article pages are fetched with the build's own `PocketNews/1.0` agent, not Calibre's browser agent. Only for a site that serves it but puts a browser check (HTTP 403, "Just a moment…") in front of browsers; never to get round a site that refuses both. Default `browser` | Tech Xplore |
+   | `note` | A line in the glossary, for an outlet with no rating | Decrypt, Cointelegraph, MIT News |
+
+   The paper's `skip` rules (opinion, sponsored, video and the rest) still apply to every feed, before its own filter.
 2. A new section is a new item under `sections:` with `name`, `max_articles` and `feeds`. Sections print in the order they're listed.
 3. Check the file and see what tomorrow's paper would hold, without Calibre (on the control node: `python3 -m venv ~/pn-venv && ~/pn-venv/bin/pip install pyyaml feedparser pillow lxml` once):
 
@@ -30,7 +44,7 @@ How to look after the daily paper from [ADR 0010](../adr/0010-pocket-news.md) (a
    ~/pn-venv/bin/python stacks/news/app/build.py plan
    ```
 
-   `plan` prints every section, the Politics balance, what was skipped as opinion or sponsored and why, and any feed that failed.
+   `plan` prints every section, the Politics balance, every item left out with the reason (a skip rule, `filter: …`, or `printed on YYYY-MM-DD`), and any feed that failed. On the control node there's no `state.json`, so it doesn't leave out what earlier issues printed; in the container (`docker exec news python3 /app/build.py plan`) it does.
 4. Open a pull request. CI runs `build.py check` (and `py_compile` and `pyflakes` on the scripts) in the image's own Debian base; merge only when it's green. After the merge, Portainer rebuilds the image within 5 minutes; the next morning's paper uses it.
 
 ## Build an issue by hand
@@ -54,10 +68,20 @@ A build takes a few minutes. Its log ends with `done: 2026-12-19 Saturday, N art
 | X4-safety | A readable EPUB (mimetype first and stored, every manifest file present, spine items in the manifest, well-formed pages); every image a baseline, grayscale JPEG no larger than 480×800; no font files, fonts in the manifest or `@font-face` | The build repairs it (drops the bad image with its `<img>`, removes the font or the rule), verifies again, and stops only if a problem survives: `VERIFY FAILED after repair`. `verify` exits 1 |
 | Content | Skip patterns (opinion, sponsored) in the book; Politics balance; the front page against the book (entries and count); the glossary counts; empty sections; the cover image in the OPF metadata; the book ends with the glossary, with no `linear="no"` page, no Calibre title page and no guide reference to a missing file; the front page's layout (no `<h1>`, links or ratings, one description); the section name not repeated; source links (href equals the text without spaces); one deck at most, never repeating the first paragraph; one `###` end mark before the source line; My Day is page 2, and present when `paper.yaml` has `my_day` | A `VERIFY WARNING` line in the log; the paper still goes to the library. `verify` prints `WARN` and exits 0 |
 
+### No story twice
+
+`state.json` (in the library volume, `/library/.pocket-news/`) keeps, under `printed`, the addresses and headline keys of each issue's articles for 8 days, the lead story included. A build leaves out anything an earlier day printed; the log says `memory: leaving out articles printed on N earlier day(s), first to last`. `build --force` rebuilds today's issue with today's own articles. Only a library build writes it: a `--no-library` test build reads it and leaves the file as it was.
+
+To print a story again, or after a bad issue, remove that day's entry from `printed` (or the whole key; an old `state.json` without it is fine):
+
+```bash
+docker exec news python3 -c "import json; s=json.load(open('/library/.pocket-news/state.json')); print(sorted(s.get('printed', {})))"
+```
+
 ### Reading the build log
 
 ```bash
-docker logs news --since 24h | grep -E "pass [0-9]|Failed to download article|balance:|weather|homelab status|X4-SAFETY|repair:|VERIFY|done:|build failed"
+docker logs news --since 24h | grep -E "memory:|pass [0-9]|Failed to download article|balance:|weather|homelab status|X4-SAFETY|repair:|VERIFY|done:|build failed"
 ```
 
 - **`pass N: … could not be downloaded`:** the build chooses replacements and runs Calibre again, up to 3 passes. Under each `Failed to download article` line is Calibre's traceback: an `HTTP Error 403` in `pn_download` means the site refused the page; an error in `pn_article` is a recipe bug.

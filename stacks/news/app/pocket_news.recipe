@@ -101,16 +101,30 @@ class PocketNews(BasicNewsRecipe):
             if a.get('content'):
                 raw = '<html><body>%s</body></html>' % a['content']
             else:
-                raw = self.pn_download(url)
+                raw = self.pn_download(url, a.get('page_user_agent'))
             page = self.pn_article(a, raw, url, from_feed=bool(a.get('content')))
         fd, path = tempfile.mkstemp(suffix='.html')
         with os.fdopen(fd, 'wb') as f:
             f.write(page.encode('utf-8'))
         return path
 
-    def pn_download(self, url):
+    def pn_download(self, url, user_agent=None):
+        """The article page, through Calibre's browser (a common browser's user agent).
+
+        A feed with page_user_agent: pocket-news (paper.yaml) puts build.py's own user agent
+        in `user_agent`: its sites serve that, but put a browser check in front of browsers.
+        That page is fetched with a plain request of its own, not by changing the shared
+        browser, since articles download in parallel. Images still come through Calibre."""
         from calibre.ebooks.chardet import xml_to_unicode
-        raw = self.browser.open_novisit(url, timeout=self.timeout).read()
+        if user_agent:
+            import urllib.request
+            req = urllib.request.Request(url, headers={
+                'User-Agent': user_agent,
+                'Accept': 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.5'})
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                raw = resp.read(20000000)
+        else:
+            raw = self.browser.open_novisit(url, timeout=self.timeout).read()
         return xml_to_unicode(raw, strip_encoding_pats=True, resolve_entities=True)[0]
 
     def pn_article(self, a, raw, url, from_feed):

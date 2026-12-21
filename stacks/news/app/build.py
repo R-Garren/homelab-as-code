@@ -51,6 +51,7 @@ def _find(name):
 PAPER = os.environ.get("POCKET_NEWS_PAPER", _find("paper.yaml"))
 STYLE = os.environ.get("POCKET_NEWS_STYLE", _find("style.css"))
 FONTS = os.environ.get("POCKET_NEWS_FONTS", _find("fonts"))
+ART = os.environ.get("POCKET_NEWS_ART", _find("art"))   # the section dividers' pictures (art/CREDITS.md)
 RECIPE = os.path.join(APP_DIR, "pocket_news.recipe")
 LIBRARY_DIR = os.environ.get("POCKET_NEWS_LIBRARY", "/library")
 LIBRARY_URL = os.environ.get("POCKET_NEWS_LIBRARY_URL", "http://127.0.0.1:8080/#library")
@@ -82,6 +83,16 @@ BUCKET_LABEL = {"left": "Left / Lean Left", "center": "Center", "right": "Lean R
 # descriptions are already cut at 220 characters (plain_text), so more would change nothing.
 SUMMARY_CHARS_DEFAULT = 160
 SUMMARY_CHARS_RANGE = (60, 220)
+# Section dividers (C2): a full-page picture per section, drawn by make_divider_page.
+# Each section may name two pictures from ART (divider_art); the credit goes at the
+# end of the glossary whenever any section uses one (CC BY 3.0, art/CREDITS.md).
+DIVIDER_SIZE = (480, 800)
+ART_CREDIT = ("Section pictures: game-icons.net, by Skoll, Delapouite, Lorc and Cathelineau, "
+              "CC BY 3.0 (creativecommons.org/licenses/by/3.0). Converted to PNG; the bear mirrored.")
+# Added to the book's stylesheet after Calibre, which drops rules for classes it didn't see.
+# No margins and no size: CrossInk fits an image without a CSS size to the page.
+DIVIDER_CSS = "\n.pn-divider {\n  margin: 0;\n  padding: 0;\n  text-align: center;\n}\n" \
+              ".pn-divider-art {\n  display: block;\n  margin: 0 auto;\n}\n"
 # CrossInk 2.0.0 keeps at most 95 bytes of an internal link's href (FOOTNOTE_HREF_LEN 96).
 CROSSINK_HREF_MAX = 95
 
@@ -154,6 +165,30 @@ def check_filter(flt):
     return errors
 
 
+def art_path(name):
+    """The full path of a divider picture, or None if `name` isn't a plain file name in ART."""
+    if not isinstance(name, str) or not name.strip() or os.path.basename(name) != name \
+            or name in (".", ".."):
+        return None
+    root = os.path.realpath(ART)
+    path = os.path.realpath(os.path.join(root, name))
+    return path if os.path.dirname(path) == root else None
+
+
+def check_divider_art(value):
+    """Problems with a section's divider_art: two file names in the art folder."""
+    if not isinstance(value, list) or len(value) != 2:
+        return ["divider_art must be a list of two file names (in stacks/news/art/)"]
+    errors = []
+    for name in value:
+        path = art_path(name)
+        if path is None:
+            errors.append(f"divider_art: {name!r} must be a file name in the art folder, not a path")
+        elif not os.path.isfile(path):
+            errors.append(f"divider_art: {name!r} is not in the art folder")
+    return errors
+
+
 def check_paper(paper):
     """Return a list of problems; empty means paper.yaml is usable."""
     errors = []
@@ -197,6 +232,8 @@ def check_paper(paper):
         count_ok = whole_number(s.get("max_articles")) and s["max_articles"] > 0
         need(count_ok, f"section {s.get('name')}: max_articles must be a positive whole number")
         need(s.get("feeds"), f"section {s.get('name')}: feeds is empty")
+        if "divider_art" in s:
+            errors.extend(f"section {s.get('name')}: {e}" for e in check_divider_art(s["divider_art"]))
         if s.get("balance_by_allsides"):
             # Only a number can be checked for this; anything else has its error above.
             need(not count_ok or s["max_articles"] % 3 == 0,
@@ -693,6 +730,8 @@ def glossary_page(paper, plan):
         feeds = "".join(f'<li>{_e(fn)} ({_e(sec)})<br/><a href="{_e(u)}">{_e(u)}</a></li>'
                         for fn, sec, u in o["feeds"])
         out.append(f'<ul class="pn-glossary-feeds">{feeds}</ul>')
+    if any(s.get("divider_art") for s in paper.get("sections", [])):
+        out.append(f'<p class="pn-note">{_e(ART_CREDIT)}</p>')
     out.append("</div>")
     return "".join(out)
 
@@ -1163,6 +1202,70 @@ def make_banner(paper, section_name):
     return save_jpeg(img)
 
 
+def _spaced(draw, text, font, tracking):
+    """Width of `text` drawn letter by letter with `tracking` pixels between letters."""
+    return sum(draw.textlength(c, font=font) for c in text) + tracking * max(len(text) - 1, 0)
+
+
+def divider_name_font(draw, name, width=416, size=48):
+    """The section name's font and tracking: 48 px, smaller only if the name doesn't fit."""
+    label = name.upper()
+    while True:
+        font = _font("SourceSerif4-Variable.ttf", size, bold=True)
+        tracking = round(size * 0.19)                # 9 px at 48: TECHNOLOGY fits at 48
+        if _spaced(draw, label, font, tracking) <= width or size <= 16:
+            return font, tracking, size
+        size -= 2
+
+
+def make_divider_page(paper, section_name, art=()):
+    """A section's divider: one 480x800 picture (style B, chosen 21 Dec 2026).
+
+    The masthead and a rule at the top; the section name in spaced bold capitals between
+    double rules, on a white band; up to two pictures from ART in gray 185, 300 px, behind
+    it. Returns (JPEG bytes, warnings): a picture that can't be read is left out and named
+    in a warning, never an error (the paper always publishes)."""
+    from PIL import Image, ImageDraw, ImageOps
+
+    W, H = DIVIDER_SIZE
+    img = Image.new("L", (W, H), 255)
+    warnings = []
+    for name, (cx, cy) in zip(list(art or [])[:2], ((165, 250), (315, 600))):
+        try:
+            path = art_path(name)
+            if path is None:
+                raise ValueError("not a file name in the art folder")
+            with Image.open(path) as src:
+                src.load()
+                if src.mode in ("RGBA", "LA", "P"):
+                    src = src.convert("RGBA")
+                    flat = Image.new("RGBA", src.size, (255, 255, 255, 255))
+                    flat.alpha_composite(src)
+                    src = flat
+                pic = ImageOps.contain(src.convert("L"), (300, 300), Image.LANCZOS)
+        except Exception as e:  # noqa: BLE001 - any unreadable picture: print the page without it
+            warnings.append(f"divider picture {name!r} for {section_name} can't be read ({e}); left out")
+            continue
+        ink = ImageOps.invert(pic)                       # black art -> full ink
+        gray = Image.new("L", pic.size, 185)
+        img.paste(gray, (cx - pic.width // 2, cy - pic.height // 2), ink)
+    d = ImageDraw.Draw(img)
+    d.rectangle((0, 344, W - 1, 476), fill=255)          # the band behind the name
+    d.text((W / 2, 46), paper["name"], font=_font("UnifrakturMaguntia-Book.ttf", 52), fill=0, anchor="mm")
+    d.line((32, 86, 448, 86), fill=0, width=1)
+    for y, w in ((354, 1), (361, 3), (459, 3), (466, 1)):
+        d.line((32, y, 448, y), fill=0, width=w)
+    font, tracking, _ = divider_name_font(d, section_name)
+    label = section_name.upper()
+    x = (W - _spaced(d, label, font, tracking)) / 2
+    _, top, _, bottom = d.textbbox((0, 0), label, font=font, anchor="ls")
+    baseline = 410 - (top + bottom) / 2                  # the capitals centered on y=410
+    for c in label:
+        d.text((x, baseline), c, font=font, fill=0, anchor="ls")
+        x += d.textlength(c, font=font) + tracking
+    return save_jpeg(img), warnings
+
+
 # --------------------------------------------------------------------------
 # EPUB post-processing
 # --------------------------------------------------------------------------
@@ -1541,6 +1644,15 @@ def link_summary(book):
     return linked, dropped
 
 
+def add_divider_css(book, page, root):
+    """Append DIVIDER_CSS to the stylesheets the page links, once each. Calibre has already
+    dropped the rules for classes it didn't see, so style.css can't carry it."""
+    for link in root.xpath('//x:link[@rel="stylesheet"][@href]', namespaces=NS):
+        css = _resolve(page, link.get("href"))
+        if css in book.files and b".pn-divider {" not in book.files[css]:
+            book.files[css] = book.files[css] + DIVIDER_CSS.encode("utf-8")
+
+
 def make_divider(book, page):
     """Take Calibre's article list off a section's page, leaving a divider (the banner goes on
     in step 6). Returns True if the page changed."""
@@ -1734,16 +1846,25 @@ def postprocess_epub(path, banners, single_sections, max_images, final_plan=None
                     report["dividers"] += 1
             if label in banners:
                 target = book.full(content.get("src").split("#")[0])
+                divider = label not in single_sections
+                kind = "divider" if divider else "banner"
                 img_path = posixpath.join(posixpath.dirname(book.opf_path),
-                                          f"images/pn-banner-{len(book.items())}.jpg")
+                                          f"images/pn-{kind}-{len(book.items())}.jpg")
                 book.files[img_path] = banners[label]
-                book.add_item(img_path, "image/jpeg", "pnbanner")
+                book.add_item(img_path, "image/jpeg", f"pn{kind}")
                 root = book.xml(target)
                 body = root.find("x:body", NS)
                 if body is not None:
-                    div = etree.Element(f"{{{NS['x']}}}div", {"class": "pn-banner"})
-                    etree.SubElement(div, f"{{{NS['x']}}}img",
-                                     {"src": book.rel(target, img_path), "alt": label})
+                    if divider:            # the page is the picture alone: nothing else on it
+                        for child in list(body):
+                            body.remove(child)
+                        body.text = None
+                    div = etree.Element(f"{{{NS['x']}}}div", {"class": f"pn-{kind}"})
+                    img = etree.SubElement(div, f"{{{NS['x']}}}img",
+                                           {"src": book.rel(target, img_path), "alt": label})
+                    if divider:
+                        img.set("class", "pn-divider-art")
+                        add_divider_css(book, target, root)
                     div.tail = body.text
                     body.text = None
                     body.insert(0, div)
@@ -1875,6 +1996,29 @@ def summary_link_problems(book, page, root, entries, problems):
     return linked
 
 
+def divider_page_problems(book, p, root, problems):
+    """A divider page holds its picture and nothing else: one 480x800 JPEG in div.pn-divider,
+    no text, no list, no link, and the stylesheet carries its no-margin rule."""
+    body = root.find("x:body", NS)
+    imgs = root.xpath("//x:img", namespaces=NS)
+    if root.xpath("//x:a | //x:li", namespaces=NS):
+        problems.append(f"{p}: a section page with an article list or links (it should be a divider)")
+    if "".join(body.itertext()).strip() if body is not None else False:
+        problems.append(f"{p}: the divider page has text besides its picture")
+    if len(imgs) != 1 or imgs[0].getparent().get("class") != "pn-divider" \
+            or imgs[0].get("class") != "pn-divider-art" or body is None or len(body) != 1:
+        problems.append(f"{p}: the divider page should hold only its picture (div.pn-divider > img.pn-divider-art)")
+    elif (info := jpeg_info(book.files.get(_resolve(p, imgs[0].get("src", "")) or "", b""))) is None:
+        problems.append(f"{p}: the divider picture is missing or not a JPEG")
+    elif (info["width"], info["height"]) != DIVIDER_SIZE:
+        problems.append(f"{p}: the divider picture is {info['width']}x{info['height']}, not "
+                        f"{DIVIDER_SIZE[0]}x{DIVIDER_SIZE[1]}")
+    css = b"".join(book.files.get(_resolve(p, link.get("href")) or "", b"")
+                   for link in root.xpath('//x:link[@rel="stylesheet"][@href]', namespaces=NS))
+    if b".pn-divider {" not in css:
+        problems.append(f"{p}: the stylesheet has no .pn-divider rule (margins would move the picture)")
+
+
 def divider_problems(book, linear, problems):
     """Section pages are dividers (C2): a banner, no article list, no links. Each is followed by
     its articles, which its chapter entry nests. Returns the number of dividers."""
@@ -1886,10 +2030,12 @@ def divider_problems(book, linear, problems):
         elif root.xpath('//x:p[@class="pn-edition"] | //x:div[@class="pn-myday"]'
                         ' | //x:h2[@class="pn-glossary-outlet"]', namespaces=NS):
             kinds.append("page")
+        elif root.xpath('//x:div[@class="pn-divider"]', namespaces=NS):
+            kinds.append("divider")
+            divider_page_problems(book, p, root, problems)
         elif root.xpath('//x:div[@class="pn-banner"]', namespaces=NS):
             kinds.append("divider")
-            if root.xpath("//x:a | //x:li", namespaces=NS):
-                problems.append(f"{p}: a section page with an article list or links (it should be a divider)")
+            problems.append(f"{p}: a section page with a banner, not a divider picture")
         else:
             kinds.append("other")
     nested = {}
@@ -2577,8 +2723,17 @@ def cmd_build(args):
                 exclude |= missing
                 plan["failed_articles"] = sorted(missing)
 
-            banners = {s["name"]: make_banner(paper, s["name"]) for s in recipe_plan(paper, plan)["sections"]}
             singles = {s["name"] for s in recipe_plan(paper, plan)["sections"] if s["single"]}
+            # Banners for the one-page parts, a full-page divider picture for each section.
+            art = {s["name"]: s.get("divider_art") for s in paper["sections"]}
+            banners = {}
+            for s in recipe_plan(paper, plan)["sections"]:
+                if s["single"]:
+                    banners[s["name"]] = make_banner(paper, s["name"])
+                    continue
+                banners[s["name"]], art_warnings = make_divider_page(paper, s["name"], art.get(s["name"]))
+                for w in art_warnings:
+                    log(f"WARNING: {w}")
             # The final article list: what was downloaded, then balanced (ADR 0010).
             drop_missing(plan, missing)
             trimmed, notes = rebalance(paper, plan)

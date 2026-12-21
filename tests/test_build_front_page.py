@@ -9,6 +9,7 @@ import os
 import re
 import tempfile
 import unittest
+import unittest.mock
 import zipfile
 
 from newsapp import TMP_ROOT, build
@@ -102,7 +103,8 @@ class SummaryPage(unittest.TestCase):
 # --------------------------------------------------------------------------
 
 XHTML = ('<?xml version="1.0" encoding="utf-8"?>\n<html xmlns="http://www.w3.org/1999/xhtml">'
-         '<head><title>{title}</title></head><body>{body}</body></html>')
+         '<head><title>{title}</title><link rel="stylesheet" type="text/css" href="{css}"/></head>'
+         '<body>{body}</body></html>')
 
 
 def article_html(a):
@@ -133,17 +135,17 @@ def write_book(path, plan, missing=()):
     sections.append(("Glossary", True, [("page", "Glossary", glossary)]))
 
     files, spine, navs = {}, ["index.html"], []
-    files["index.html"] = XHTML.format(title="Index", body="<p>master index</p>")
+    files["index.html"] = XHTML.format(css="stylesheet.css", title="Index", body="<p>master index</p>")
     for f, (name, _single, entries) in enumerate(sections):
         menu = f"feed_{f}/index.html"
         arts = [e[1] if e[0] == "article" else {"title": e[1], "description": ""} for e in entries]
-        files[menu] = XHTML.format(title=name, body=menu_html(arts))
+        files[menu] = XHTML.format(css="../stylesheet.css", title=name, body=menu_html(arts))
         spine.append(menu)
         kids = []
         for m, e in enumerate(entries):
             page = f"feed_{f}/article_{m}/index.html"
             body = article_html(e[1]) if e[0] == "article" else e[2]
-            files[page] = XHTML.format(title=arts[m]["title"], body=body)
+            files[page] = XHTML.format(css="../../stylesheet.css", title=arts[m]["title"], body=body)
             spine.append(page)
             kids.append((arts[m]["title"], page))
         navs.append((name, menu, kids))
@@ -161,7 +163,8 @@ def write_book(path, plan, missing=()):
            'unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>t</dc:title>'
            '<meta name="cover" content="cover"/></metadata><manifest>' + items
            + '<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>'
-           '<item id="cover" href="cover.jpg" media-type="image/jpeg"/></manifest><spine toc="ncx">'
+           '<item id="cover" href="cover.jpg" media-type="image/jpeg"/>'
+           '<item id="css" href="stylesheet.css" media-type="text/css"/></manifest><spine toc="ncx">'
            + "".join(f'<itemref idref="p{i}"/>' for i in range(len(spine))) + "</spine></package>")
     container = ('<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
                  '<rootfiles><rootfile full-path="content.opf" media-type="application/oebps-package+xml"/>'
@@ -171,6 +174,7 @@ def write_book(path, plan, missing=()):
         z.writestr("META-INF/container.xml", container)
         z.writestr("content.opf", opf)
         z.writestr("toc.ncx", ncx)
+        z.writestr("stylesheet.css", ".pn-headline {\n  font-size: 1.5em;\n}\n")
         z.writestr("cover.jpg", build.make_banner({"name": "Pocket News"}, "Cover"))
         for name, data in files.items():
             z.writestr(name, data)
@@ -188,8 +192,9 @@ class FrontPageBook(unittest.TestCase):
         path = os.path.join(tmp, "paper.epub")
         write_book(path, plan, missing)
         names = ["Today's Reading", "Lead Story", "Politics", "Play", "Financial", "Glossary"]
-        banners = {n: build.make_banner(self.PAPER, n) for n in names}
         singles = {"Today's Reading", "Lead Story", "Glossary"}
+        banners = {n: build.make_banner(self.PAPER, n) if n in singles
+                   else build.make_divider_page(self.PAPER, n, ["play-1.png", "play-2.png"])[0] for n in names}
         report = build.postprocess_epub(path, banners, singles, 2, final_plan=final_plan or plan,
                                         remove_urls=set(remove_urls))
         return path, report
@@ -241,8 +246,18 @@ class FrontPageBook(unittest.TestCase):
         self.assertEqual(report["dividers"], 3)
         for f in (2, 3, 4):                                  # Politics, Play, Financial
             root = book.xml(f"feed_{f}/index.html")
-            self.assertTrue(root.xpath('//x:div[@class="pn-banner"]/x:img', namespaces=NS))
-            self.assertFalse(root.xpath("//x:a | //x:li | //x:ul", namespaces=NS))
+            # The page holds its picture and nothing else.
+            body = root.find("x:body", NS)
+            self.assertEqual([el.get("class") for el in body.iter() if el is not body],
+                             ["pn-divider", "pn-divider-art"])
+            self.assertEqual("".join(body.itertext()).strip(), "")
+            src = build._resolve(f"feed_{f}/index.html", root.xpath("//x:img", namespaces=NS)[0].get("src"))
+            info = build.jpeg_info(book.files[src])
+            self.assertEqual((info["width"], info["height"], info["sof"], info["components"]), (480, 800, 0xC0, 1))
+        # Its no-margin rule is in the stylesheet, added once.
+        css = book.files["stylesheet.css"].decode()
+        self.assertEqual(css.count(".pn-divider {"), 1)
+        self.assertIn("margin: 0;", css)
         # Still in the reading order, with a chapter entry nesting its articles.
         spine = [p for _, p in book.spine_paths()]
         self.assertEqual(spine.index("feed_2/index.html") + 1, spine.index("feed_2/article_0/index.html"))
@@ -359,8 +374,34 @@ class FrontPageBook(unittest.TestCase):
             li = book.etree.SubElement(ul, f"{{{NS['x']}}}li")
             book.etree.SubElement(li, f"{{{NS['x']}}}a", {"href": "article_0/index.html"}).text = "x"
             book.put_xml(page, menu)
+        problems = self.tampered(change)
         self.assertTrue(any("feed_2/index.html: a section page with an article list or links" in m
-                            for m in self.tampered(change)))
+                            for m in problems), problems)
+        self.assertTrue(any("feed_2/index.html: the divider page should hold only its picture" in m
+                            for m in problems), problems)
+
+    def test_verify_a_divider_with_text(self):
+        def change(book, p, root):
+            page = "feed_3/index.html"
+            menu = book.xml(page)
+            book.etree.SubElement(menu.find("x:body", NS), f"{{{NS['x']}}}p").text = "Play"
+            book.put_xml(page, menu)
+        problems = self.tampered(change)
+        self.assertTrue(any("feed_3/index.html: the divider page has text besides its picture" in m
+                            for m in problems), problems)
+
+    def test_verify_a_small_divider_picture(self):
+        def change(book, p, root):
+            img = book.xml("feed_3/index.html").xpath("//x:img", namespaces=NS)[0]
+            book.files[build._resolve("feed_3/index.html", img.get("src"))] = build.make_banner(self.PAPER, "Play")
+        problems = self.tampered(change)
+        self.assertTrue(any("feed_3/index.html: the divider picture is 480x116, not 480x800" in m
+                            for m in problems), problems)
+
+    def test_verify_no_divider_css(self):
+        def change(book, p, root):
+            book.files["stylesheet.css"] = b"body { margin: 0 }"
+        self.assertTrue(any("no .pn-divider rule" in m for m in self.tampered(change)))
 
     def test_verify_a_divider_without_articles(self):
         def change(book, p, root):
@@ -371,6 +412,112 @@ class FrontPageBook(unittest.TestCase):
         problems = self.tampered(change)
         self.assertTrue(any("feed_3/index.html: the chapter entry nests 0 article(s), the section has 1" in m
                             for m in problems), problems)
+
+
+@unittest.skipUnless(HAVE_IMAGING or REQUIRE_IMAGING, "needs python3-pil and python3-lxml (the image's packages)")
+class DividerPicture(unittest.TestCase):
+    PAPER = {"name": "Pocket News"}
+
+    def picture(self, jpeg):
+        from PIL import Image
+        import io
+        return Image.open(io.BytesIO(jpeg))
+
+    def test_size_and_format(self):
+        jpeg, warnings = build.make_divider_page(self.PAPER, "Politics", ["politics-1.png", "politics-2.png"])
+        self.assertEqual(warnings, [])
+        info = build.jpeg_info(jpeg)
+        self.assertEqual((info["width"], info["height"], info["sof"], info["components"]), (480, 800, 0xC0, 1))
+
+    def test_the_art_is_gray_185_and_the_band_white(self):
+        img = self.picture(build.make_divider_page(self.PAPER, "Politics", ["politics-1.png", "politics-2.png"])[0])
+        art = [img.getpixel((x, y)) for x in range(20, 310, 5) for y in range(110, 340, 5)]
+        self.assertTrue(any(175 <= v <= 195 for v in art))           # gray, not black
+        self.assertGreater(min(art), 150)
+        band = [img.getpixel((x, y)) for x in range(0, 480, 7) for y in (345, 380, 440, 475)]
+        self.assertGreater(min(band), 245)                           # no art behind the name
+
+    def test_every_section_name_at_48_px(self):
+        from PIL import Image, ImageDraw
+        d = ImageDraw.Draw(Image.new("L", (480, 800)))
+        for name in ("Politics", "Financial", "Technology", "Play"):
+            self.assertEqual(build.divider_name_font(d, name)[2], 48, name)
+
+    def test_a_long_name_is_made_smaller_to_fit(self):
+        from PIL import Image, ImageDraw
+        d = ImageDraw.Draw(Image.new("L", (480, 800)))
+        font, tracking, size = build.divider_name_font(d, "Science and the Environment")
+        self.assertLess(size, 48)
+        self.assertLessEqual(build._spaced(d, "SCIENCE AND THE ENVIRONMENT", font, tracking), 416)
+        jpeg, _ = build.make_divider_page(self.PAPER, "Science and the Environment")
+        self.assertEqual(build.jpeg_info(jpeg)["width"], 480)
+
+    def test_a_section_without_art(self):
+        img = self.picture(build.make_divider_page(self.PAPER, "Play")[0])
+        art = [img.getpixel((x, y)) for x in range(20, 460, 5) for y in list(range(100, 340, 5)) + list(range(480, 790, 5))]
+        self.assertGreater(min(art), 245)                            # white where the pictures would be
+        name = [img.getpixel((x, 410)) for x in range(32, 448)]
+        self.assertLess(min(name), 60)                               # the name is there
+
+    def test_a_missing_art_file_is_a_warning_not_an_error(self):
+        jpeg, warnings = build.make_divider_page(self.PAPER, "Play", ["play-1.png", "no-such-picture.png"])
+        self.assertEqual(build.jpeg_info(jpeg)["height"], 800)
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("'no-such-picture.png' for Play can't be read", warnings[0])
+        img = self.picture(jpeg)
+        self.assertLess(min(img.getpixel((x, y)) for x in range(20, 310, 5) for y in range(110, 340, 5)), 200)
+        self.assertGreater(min(img.getpixel((x, y)) for x in range(170, 460, 5) for y in range(480, 790, 5)), 245)
+
+    def test_an_unreadable_art_file(self):
+        tmp = tempfile.mkdtemp(dir=TMP_ROOT)
+        bad = os.path.join(tmp, "broken.png")
+        with open(bad, "wb") as f:
+            f.write(b"\x89PNG not really")
+        self.addCleanup(lambda: (os.remove(bad), os.rmdir(tmp)))
+        with unittest.mock.patch.object(build, "ART", tmp):
+            jpeg, warnings = build.make_divider_page(self.PAPER, "Play", ["broken.png", "broken.png"])
+        self.assertEqual(len(warnings), 2)
+        self.assertEqual(build.jpeg_info(jpeg)["width"], 480)
+
+
+class CheckDividerArt(unittest.TestCase):
+    def test_the_real_paper(self):
+        paper = build.load_paper(os.path.join(os.path.dirname(build.APP_DIR), "paper.yaml"))
+        self.assertEqual(build.check_paper(paper), [])
+        self.assertEqual([len(s["divider_art"]) for s in paper["sections"]], [2, 2, 2, 2])
+
+    def test_good(self):
+        self.assertEqual(build.check_divider_art(["politics-1.png", "politics-2.png"]), [])
+
+    def test_bad(self):
+        cases = {
+            "a missing file": (["politics-1.png", "nope.png"], "'nope.png' is not in the art folder"),
+            "a path outside": (["../fonts/OFL-SourceSerif4.txt", "politics-2.png"], "not a path"),
+            "an absolute path": (["/etc/hostname", "politics-2.png"], "not a path"),
+            "a subfolder": (["sub/politics-1.png", "politics-2.png"], "not a path"),
+            "dot-dot": (["..", "politics-2.png"], "not a path"),
+            "one name": (["politics-1.png"], "a list of two file names"),
+            "three names": (["politics-1.png"] * 3, "a list of two file names"),
+            "a string": ("politics-1.png", "a list of two file names"),
+            "not a string": ([1, "politics-2.png"], "not a path"),
+        }
+        for what, (value, message) in cases.items():
+            with self.subTest(what):
+                errors = build.check_divider_art(value)
+                self.assertTrue(any(message in e for e in errors), errors)
+
+    def test_check_paper_names_the_section(self):
+        paper = build.load_paper(os.path.join(os.path.dirname(build.APP_DIR), "paper.yaml"))
+        paper["sections"][0]["divider_art"] = ["politics-1.png", "../../etc/passwd"]
+        self.assertTrue(any(e.startswith("section Politics: divider_art:") for e in build.check_paper(paper)))
+
+    def test_the_glossary_credits_the_art_only_when_used(self):
+        plan = make_plan()
+        with_art = {"name": "Pocket News", "sections": [{"name": "Play", "divider_art": ["a", "b"], "feeds": []}]}
+        without = {"name": "Pocket News", "sections": [{"name": "Play", "feeds": []}]}
+        self.assertIn("game-icons.net", build.glossary_page(with_art, plan))
+        self.assertIn("CC BY 3.0", build.glossary_page(with_art, plan))
+        self.assertNotIn("game-icons.net", build.glossary_page(without, plan))
 
 
 if __name__ == "__main__":

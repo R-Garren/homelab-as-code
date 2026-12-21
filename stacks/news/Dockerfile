@@ -46,6 +46,7 @@ RUN useradd --system --uid 10001 --home-dir /library --shell /usr/sbin/nologin p
 COPY app/ /app/
 COPY paper.yaml style.css /app/
 COPY fonts/ /app/fonts/
+COPY art/ /app/art/
 
 USER pocketnews
 WORKDIR /library

@@ -25,6 +25,7 @@ max_age_hours: 36         # ignore feed items older than this (a feed can set it
 max_images_per_article: 2
 
 summary_title: "Today's Reading"
+summary_max_chars: 160    # each summary on Today's Reading, cut at a sentence or word end (60-220)
 glossary_title: "Glossary of Sources"
 
 # My Day: a short personal page between the summary and the lead story.
@@ -141,9 +142,13 @@ lead:
       outlet: UPI
       adfontes: {reliability: 45.32, bias: -1.11, source: "https://adfontesmedia.com/upi-bias-and-reliability/", checked: 2026-12-17}
 
+# Each section opens with a full-page divider: the masthead, the section's name and, if
+# divider_art names two pictures in stacks/news/art/ (see CREDITS.md there), those
+# pictures in gray. Without divider_art the page has the masthead and name only.
 sections:
   - name: Politics
     max_articles: 9
+    divider_art: [politics-1.png, politics-2.png]    # stacks/news/art/, top and bottom
     balance_by_allsides: true      # equal counts from Left/Lean Left, Center, Lean Right/Right
     feeds:
       - name: NPR Politics
@@ -156,6 +161,19 @@ sections:
         outlet: ABC News
         allsides: {rating: Lean Left, source: "https://www.allsides.com/media-bias/ratings", checked: 2026-12-17}
         adfontes: {reliability: 42.78, bias: -2.54, source: "https://adfontesmedia.com/abc-news-bias-and-reliability/", checked: 2026-12-17}
+        # The feed also carries AP's NFL stories, with the same Politics category and
+        # /Politics/ addresses, so only the headline tells them apart (21 Dec 2026).
+        # Team names match only with their capital letter (Bears, not "bears the cost");
+        # names that also appear in politics (Bills, Chiefs, Giants, Patriots, Texans,
+        # Cardinals, Commanders, Saints) are left out.
+        filter:
+          skip_titles:
+            - '\bNFL\b'
+            - '\bplayoffs?\b'
+            - '\bquarterbacks?\b'
+            - '\bSuper Bowl\b'
+            - '\bdraft picks?\b'
+            - '(?-i:\b(49ers|Bears|Bengals|Broncos|Browns|Buccaneers|Chargers|Colts|Cowboys|Dolphins|Eagles|Falcons|Jaguars|Jets|Lions|Packers|Panthers|Raiders|Rams|Ravens|Seahawks|Steelers|Titans|Vikings)\b)'
       - name: Christian Science Monitor USA
         url: https://rss.csmonitor.com/feeds/usa
         outlet: Christian Science Monitor
@@ -183,6 +201,7 @@ sections:
   # a short section of 5, and that's fine: it is never padded.
   - name: Financial
     max_articles: 7
+    divider_art: [financial-1.png, financial-2.png]    # stacks/news/art/, top and bottom
     feeds:
       - name: ABC News Business
         url: https://abcnews.com/abcnews/moneyheadlines
@@ -220,6 +239,7 @@ sections:
   # 2 products. A morning that can't fill 8 prints a short section, never general news.
   - name: Technology
     max_articles: 8
+    divider_art: [technology-1.png, technology-2.png]    # stacks/news/art/, top and bottom
     feeds:
       - name: Help Net Security
         url: https://www.helpnetsecurity.com/feed/
@@ -275,6 +295,7 @@ sections:
 
   - name: Play
     max_articles: 5
+    divider_art: [play-1.png, play-2.png]    # stacks/news/art/, top and bottom
     feeds:
       - name: Polygon
         url: https://www.polygon.com/rss/index.xml

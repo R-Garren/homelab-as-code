@@ -81,6 +81,19 @@ class CheckFeedSettings(unittest.TestCase):
     def test_the_memory_outlasts_the_longest_window(self):
         self.assertGreater(build.PRINTED_KEEP_DAYS * 24, build.MAX_AGE_LIMIT_HOURS)
 
+    def test_summary_max_chars(self):
+        p = real_paper()
+        self.assertEqual(p["summary_max_chars"], 160)
+        for good in (60, 160, 220):
+            p["summary_max_chars"] = good
+            self.assertEqual(build.check_paper(p), [], good)
+        for bad in (59, 221, 160.0, "160", True, None):
+            p["summary_max_chars"] = bad
+            with self.subTest(value=bad):
+                self.assertIn("summary_max_chars must be a whole number from 60 to 220", build.check_paper(p))
+        del p["summary_max_chars"]                       # the default: 160
+        self.assertEqual(build.check_paper(p), [])
+
     def test_page_user_agent(self):
         for good in ("browser", "pocket-news"):
             self.assertEqual(self.errors_with(page_user_agent=good), [])
@@ -167,6 +180,38 @@ class RealFilters(unittest.TestCase):
                          "Could Hardwired Hardware Pause Frontier AI Development?",
                          "Regulators' favorite chip"],
                    categories=cats)
+
+    def test_abc_politics_drops_sports(self):
+        """The whole ABC News Politics feed of 21 Dec 2026: 12 NFL stories, 13 political ones."""
+        self.check("ABC News Politics",
+                   dropped=["Jerry Jones' next move will be the subject of rampant speculation as Cowboys miss playoffs again",
+                            "Secondary injuries put the Chicago Bears in a tough spot",
+                            "Sam Darnold has been a big reason for the Seahawks' winning streak to push for the playoffs",
+                            "Questions about the Eagles' future arise after getting eliminated from playoff contention",
+                            "Joe Brady has carried over the Bills success as first-year coach with playoffs looming",
+                            "Rams lose another key starter to injury with season teetering on failure",
+                            "Browns could opt for backfield-by-committee approach after success against Falcons",
+                            "Ravens keep finding new ways to lose in the same fashion",
+                            "Burrow, Bengals look to continue momentum from win over Chiefs",
+                            "Dolphins now alone in last place in the NFL, and the No. 1 draft pick could be their reward",
+                            "Glenn again defends Jets' all-out blitz call but understands criticism of the failed play",
+                            "Saints focusing on consistency with the playoffs again out of reach"],
+                   kept=["Judge dubious of timing of Dec. 31 commission hearing on Trump's DC projects",
+                         "Rebuke of Trump's Epstein veto is a preview how his influence may wane as a lame duck",
+                         "Vance is taking center stage at the Turning Point conference as he considers a run for president",
+                         "A look inside the Rhode Island factory that creates the White House ornament",
+                         "Former intelligence official Tulsi Gabbard breaks with Trump over his veto of Epstein files",
+                         "Judicial council reprimands judge and says her conduct may warrant impeachment",
+                         "Donors pull $100M from billion-dollar charitable funds that froze Southern Poverty Law Center gifts",
+                         "Raffensperger, who stood up to Trump after 2020 election, will work to recruit conservative leaders",
+                         "The next Congress inherits a looming Social Security crisis. And the clock is ticking",
+                         "Former Arkansas court official expected to plead not guilty in bar exam scandal",
+                         "Alaska officials close investigation into US Senate race, find no criminal laws broken",
+                         "McConnell's official portrait unveiled in a final Senate farewell",
+                         "National Park Service allows visitors to carry guns in visitor centers, other public building areas",
+                         # made up: the team names need their capital letter
+                         "Senator bears the cost of a failed bill as fighter jets and lions stay off the agenda"],
+                   categories={})
 
     def test_mit_drops_startup_profiles(self):
         self.check("MIT News AI",

@@ -51,6 +51,7 @@ def _find(name):
 PAPER = os.environ.get("POCKET_NEWS_PAPER", _find("paper.yaml"))
 STYLE = os.environ.get("POCKET_NEWS_STYLE", _find("style.css"))
 FONTS = os.environ.get("POCKET_NEWS_FONTS", _find("fonts"))
+ART = os.environ.get("POCKET_NEWS_ART", _find("art"))   # the section dividers' pictures (art/CREDITS.md)
 RECIPE = os.path.join(APP_DIR, "pocket_news.recipe")
 LIBRARY_DIR = os.environ.get("POCKET_NEWS_LIBRARY", "/library")
 LIBRARY_URL = os.environ.get("POCKET_NEWS_LIBRARY_URL", "http://127.0.0.1:8080/#library")
@@ -78,6 +79,22 @@ PRINTED_KEEP_DAYS = 8
 # USER_AGENT, for sites that serve it but put a browser check in front of browsers.
 PAGE_USER_AGENTS = ("browser", "pocket-news")
 BUCKET_LABEL = {"left": "Left / Lean Left", "center": "Center", "right": "Lean Right / Right"}
+# summary_max_chars: the longest summary under a headline on Today's Reading. Feed
+# descriptions are already cut at 220 characters (plain_text), so more would change nothing.
+SUMMARY_CHARS_DEFAULT = 160
+SUMMARY_CHARS_RANGE = (60, 220)
+# Section dividers (C2): a full-page picture per section, drawn by make_divider_page.
+# Each section may name two pictures from ART (divider_art); the credit goes at the
+# end of the glossary whenever any section uses one (CC BY 3.0, art/CREDITS.md).
+DIVIDER_SIZE = (480, 800)
+ART_CREDIT = ("Section pictures: game-icons.net, by Skoll, Delapouite, Lorc and Cathelineau, "
+              "CC BY 3.0 (creativecommons.org/licenses/by/3.0). Converted to PNG; the bear mirrored.")
+# Added to the book's stylesheet after Calibre, which drops rules for classes it didn't see.
+# No margins and no size: CrossInk fits an image without a CSS size to the page.
+DIVIDER_CSS = "\n.pn-divider {\n  margin: 0;\n  padding: 0;\n  text-align: center;\n}\n" \
+              ".pn-divider-art {\n  display: block;\n  margin: 0 auto;\n}\n"
+# CrossInk 2.0.0 keeps at most 95 bytes of an internal link's href (FOOTNOTE_HREF_LEN 96).
+CROSSINK_HREF_MAX = 95
 
 COVER_SIZE = (480, 800)
 MIN_IMAGE_SIDE = 100   # smaller images are tracking pixels and icons
@@ -148,6 +165,30 @@ def check_filter(flt):
     return errors
 
 
+def art_path(name):
+    """The full path of a divider picture, or None if `name` isn't a plain file name in ART."""
+    if not isinstance(name, str) or not name.strip() or os.path.basename(name) != name \
+            or name in (".", ".."):
+        return None
+    root = os.path.realpath(ART)
+    path = os.path.realpath(os.path.join(root, name))
+    return path if os.path.dirname(path) == root else None
+
+
+def check_divider_art(value):
+    """Problems with a section's divider_art: two file names in the art folder."""
+    if not isinstance(value, list) or len(value) != 2:
+        return ["divider_art must be a list of two file names (in stacks/news/art/)"]
+    errors = []
+    for name in value:
+        path = art_path(name)
+        if path is None:
+            errors.append(f"divider_art: {name!r} must be a file name in the art folder, not a path")
+        elif not os.path.isfile(path):
+            errors.append(f"divider_art: {name!r} is not in the art folder")
+    return errors
+
+
 def check_paper(paper):
     """Return a list of problems; empty means paper.yaml is usable."""
     errors = []
@@ -173,6 +214,10 @@ def check_paper(paper):
          "keep_issues must be a whole number, at least 1")
     need(age_ok(paper.get("max_age_hours", 36)),
          f"max_age_hours must be a number of hours from 1 to {MAX_AGE_LIMIT_HOURS}")
+    low, high = SUMMARY_CHARS_RANGE
+    v = paper.get("summary_max_chars", SUMMARY_CHARS_DEFAULT)
+    need(whole_number(v) and low <= v <= high,
+         f"summary_max_chars must be a whole number from {low} to {high}")
     for kind in ("url_patterns", "title_patterns"):
         for pat in paper.get("skip", {}).get(kind, []):
             try:
@@ -187,6 +232,8 @@ def check_paper(paper):
         count_ok = whole_number(s.get("max_articles")) and s["max_articles"] > 0
         need(count_ok, f"section {s.get('name')}: max_articles must be a positive whole number")
         need(s.get("feeds"), f"section {s.get('name')}: feeds is empty")
+        if "divider_art" in s:
+            errors.extend(f"section {s.get('name')}: {e}" for e in check_divider_art(s["divider_art"]))
         if s.get("balance_by_allsides"):
             # Only a number can be checked for this; anything else has its error above.
             need(not count_ok or s["max_articles"] % 3 == 0,
@@ -284,6 +331,29 @@ def plain_text(fragment, limit=220):
     if len(text) > limit:
         text = text[:limit].rsplit(" ", 1)[0].rstrip(",.;:") + "…"
     return text
+
+
+# A sentence ends at . ! or ? (and a closing quote or bracket) followed by a space and a
+# capital letter. "U.N. gift" doesn't end one, and neither does "Jan. 3"; "the U.N. The"
+# would, a rare cut that still reads as a whole sentence.
+SENTENCE_END = re.compile(r"[.!?][\"'\u2019\u201d)]?(?=\s+[\"\u201c\u2018(]?[A-Z])")
+
+
+def summary_text(text, limit):
+    """A summary for Today's Reading: at most `limit` characters, the ellipsis included.
+
+    Whole sentences if they fill at least half the limit; otherwise whole words and an
+    ellipsis. A summary that fits is left as it is."""
+    text = " ".join((text or "").split())
+    if len(text) <= limit:
+        return text
+    ends = [m.end() for m in SENTENCE_END.finditer(text) if m.end() <= limit]
+    if ends and ends[-1] >= limit // 2:
+        return text[:ends[-1]]
+    head = text[:limit - 1]
+    if text[limit - 1] != " " and " " in head:
+        head = head.rsplit(" ", 1)[0]
+    return head.rstrip(" ,.;:\u2013\u2014-") + "\u2026"
 
 
 def fetch_entries(url, timeout=30):
@@ -592,24 +662,26 @@ def _e(text):
 
 
 def summary_page(paper, plan):
-    """Today's Reading: the edition line, then each section's headlines with their outlets.
+    """Today's Reading: the edition line, then each section's articles: headline, outlet,
+    and the feed's summary under it, cut to summary_max_chars.
 
-    The banner above it already carries the title, so there's no <h1>. Only the lead
-    story keeps its description; ratings stay in the bylines and the glossary. No links:
-    the reader's chapter menu does that job."""
+    The banner above it already carries the title, so there's no <h1>. Ratings stay in the
+    bylines and the glossary. The headlines become links to their articles in
+    postprocess_epub (link_summary), once Calibre has named the article files."""
     date = dt.date.fromisoformat(plan["date"])
+    limit = paper.get("summary_max_chars", SUMMARY_CHARS_DEFAULT)
     out = ['<div class="pn-summary">',
            f'<p class="pn-edition">{_e(date.strftime("%A"))}, {date.day} {_e(date.strftime("%B %Y"))}'
            f' · {_e(plan["edition"])} · {plan["article_count"]} articles</p>']
     groups = []
     if plan["lead"]:
-        groups.append((plan["lead_section"], [plan["lead"]], True))
-    groups += [(s["name"], s["articles"], False) for s in plan["sections"]]
-    for name, articles, with_desc in groups:
+        groups.append((plan["lead_section"], [plan["lead"]]))
+    groups += [(s["name"], s["articles"]) for s in plan["sections"]]
+    for name, articles in groups:
         out.append(f'<h2 class="pn-summary-section">{_e(name)}</h2><ul class="pn-summary-list">')
         for a in articles:
-            desc = (f'<br/><span class="pn-summary-desc">{_e(a["description"])}</span>'
-                    if with_desc and a.get("description") else "")
+            text = summary_text(a.get("description", ""), limit)
+            desc = f'<br/><span class="pn-summary-desc">{_e(text)}</span>' if text else ""
             out.append(f'<li><span class="pn-summary-head">{_e(a["title"])}</span>'
                        f' <span class="pn-summary-meta">· {_e(a["outlet"])}</span>{desc}</li>')
         out.append("</ul>")
@@ -658,6 +730,8 @@ def glossary_page(paper, plan):
         feeds = "".join(f'<li>{_e(fn)} ({_e(sec)})<br/><a href="{_e(u)}">{_e(u)}</a></li>'
                         for fn, sec, u in o["feeds"])
         out.append(f'<ul class="pn-glossary-feeds">{feeds}</ul>')
+    if any(s.get("divider_art") for s in paper.get("sections", [])):
+        out.append(f'<p class="pn-note">{_e(ART_CREDIT)}</p>')
     out.append("</div>")
     return "".join(out)
 
@@ -1128,6 +1202,70 @@ def make_banner(paper, section_name):
     return save_jpeg(img)
 
 
+def _spaced(draw, text, font, tracking):
+    """Width of `text` drawn letter by letter with `tracking` pixels between letters."""
+    return sum(draw.textlength(c, font=font) for c in text) + tracking * max(len(text) - 1, 0)
+
+
+def divider_name_font(draw, name, width=416, size=48):
+    """The section name's font and tracking: 48 px, smaller only if the name doesn't fit."""
+    label = name.upper()
+    while True:
+        font = _font("SourceSerif4-Variable.ttf", size, bold=True)
+        tracking = round(size * 0.19)                # 9 px at 48: TECHNOLOGY fits at 48
+        if _spaced(draw, label, font, tracking) <= width or size <= 16:
+            return font, tracking, size
+        size -= 2
+
+
+def make_divider_page(paper, section_name, art=()):
+    """A section's divider: one 480x800 picture (style B, chosen 21 Dec 2026).
+
+    The masthead and a rule at the top; the section name in spaced bold capitals between
+    double rules, on a white band; up to two pictures from ART in gray 185, 300 px, behind
+    it. Returns (JPEG bytes, warnings): a picture that can't be read is left out and named
+    in a warning, never an error (the paper always publishes)."""
+    from PIL import Image, ImageDraw, ImageOps
+
+    W, H = DIVIDER_SIZE
+    img = Image.new("L", (W, H), 255)
+    warnings = []
+    for name, (cx, cy) in zip(list(art or [])[:2], ((165, 250), (315, 600))):
+        try:
+            path = art_path(name)
+            if path is None:
+                raise ValueError("not a file name in the art folder")
+            with Image.open(path) as src:
+                src.load()
+                if src.mode in ("RGBA", "LA", "P"):
+                    src = src.convert("RGBA")
+                    flat = Image.new("RGBA", src.size, (255, 255, 255, 255))
+                    flat.alpha_composite(src)
+                    src = flat
+                pic = ImageOps.contain(src.convert("L"), (300, 300), Image.LANCZOS)
+        except Exception as e:  # noqa: BLE001 - any unreadable picture: print the page without it
+            warnings.append(f"divider picture {name!r} for {section_name} can't be read ({e}); left out")
+            continue
+        ink = ImageOps.invert(pic)                       # black art -> full ink
+        gray = Image.new("L", pic.size, 185)
+        img.paste(gray, (cx - pic.width // 2, cy - pic.height // 2), ink)
+    d = ImageDraw.Draw(img)
+    d.rectangle((0, 344, W - 1, 476), fill=255)          # the band behind the name
+    d.text((W / 2, 46), paper["name"], font=_font("UnifrakturMaguntia-Book.ttf", 52), fill=0, anchor="mm")
+    d.line((32, 86, 448, 86), fill=0, width=1)
+    for y, w in ((354, 1), (361, 3), (459, 3), (466, 1)):
+        d.line((32, y, 448, y), fill=0, width=w)
+    font, tracking, _ = divider_name_font(d, section_name)
+    label = section_name.upper()
+    x = (W - _spaced(d, label, font, tracking)) / 2
+    _, top, _, bottom = d.textbbox((0, 0), label, font=font, anchor="ls")
+    baseline = 410 - (top + bottom) / 2                  # the capitals centered on y=410
+    for c in label:
+        d.text((x, baseline), c, font=font, fill=0, anchor="ls")
+        x += d.textlength(c, font=font) + tracking
+    return save_jpeg(img), warnings
+
+
 # --------------------------------------------------------------------------
 # EPUB post-processing
 # --------------------------------------------------------------------------
@@ -1376,19 +1514,22 @@ def trim_summary(book, printed_titles, notes=None):
         if title_key(head) not in keep:
             li.getparent().remove(li)
             dropped += 1
-    for ul in root.xpath('//x:ul[@class="pn-summary-list"]', namespaces=NS):
-        if len(ul) == 0:
-            h2 = ul.getprevious()
-            if h2 is not None and h2.get("class") == "pn-summary-section":
-                h2.getparent().remove(h2)
-            ul.getparent().remove(ul)
-    for ed in root.xpath('//x:p[@class="pn-edition"]', namespaces=NS):
-        ed.text = re.sub(r"\d+ articles", f"{len(keep)} articles", ed.text or "")
+    _tidy_summary(book, root, len(keep))
     book.put_xml(p, root)
     return dropped
 
 
-def trim_glossary(book, outlet_counts):
+def outlet_counts(book):
+    """{outlet: articles in the book}, read from each article's source line."""
+    counts = {}
+    for _, p in book.spine_paths():
+        for el in book.xml(p).xpath('//x:p[@class="pn-source-outlet"]', namespaces=NS):
+            outlet = re.sub(r"^Source:\s*", "", "".join(el.itertext()).strip())
+            counts[outlet] = counts.get(outlet, 0) + 1
+    return counts
+
+
+def trim_glossary(book, counts):
     """Set each outlet's "In today's issue" count to the articles that are in the book."""
     for _, p in book.spine_paths():
         root = book.xml(p)
@@ -1398,7 +1539,7 @@ def trim_glossary(book, outlet_counts):
         for h2 in heads:
             today = h2.getnext()
             if today is not None and today.get("class") == "pn-glossary-today":
-                n = outlet_counts.get("".join(h2.itertext()).strip(), 0)
+                n = counts.get("".join(h2.itertext()).strip(), 0)
                 today.text = f"In today's issue: {n} article{'' if n == 1 else 's'}"
                 for child in list(today):
                     today.remove(child)
@@ -1446,6 +1587,84 @@ def remove_articles(book, urls):
         if gone:
             book.put_xml(p, root)
     return len(folders)
+
+
+def _tidy_summary(book, root, count=None):
+    """Drop emptied section lists (with their headings), and set the edition line's count."""
+    for ul in root.xpath('//x:ul[@class="pn-summary-list"]', namespaces=NS):
+        if len(ul) == 0:
+            h2 = ul.getprevious()
+            if h2 is not None and h2.get("class") == "pn-summary-section":
+                h2.getparent().remove(h2)
+            ul.getparent().remove(ul)
+    if count is not None:
+        for ed in root.xpath('//x:p[@class="pn-edition"]', namespaces=NS):
+            ed.text = re.sub(r"\d+ articles", f"{count} articles", ed.text or "")
+
+
+def article_pages(book):
+    """{headline key: [page, ...]} for every article page in the reading order."""
+    pages = {}
+    for _, p in book.spine_paths():
+        for h in book.xml(p).xpath('//x:h1[@class="pn-headline"]', namespaces=NS):
+            pages.setdefault(title_key("".join(h.itertext())), []).append(p)
+    return pages
+
+
+def link_summary(book):
+    """Make each headline on Today's Reading a link to its article page (matched by headline).
+
+    An entry whose article isn't in the book is removed, so there's never a dead link.
+    CrossInk collects these links under Footnotes. Returns (linked, dropped)."""
+    p, root = summary_root(book)
+    if root is None:
+        return 0, 0
+    pages = article_pages(book)
+    used, linked, dropped = set(), 0, 0
+    for li in root.xpath('//x:ul[@class="pn-summary-list"]/x:li', namespaces=NS):
+        heads = li.xpath('.//x:span[@class="pn-summary-head"]', namespaces=NS)
+        if not heads:
+            continue
+        head = heads[0]
+        key = title_key("".join(head.itertext()))
+        target = next((t for t in pages.get(key, []) if t not in used), None)
+        if target is None:
+            li.getparent().remove(li)
+            dropped += 1
+            continue
+        used.add(target)
+        a = book.etree.Element(f"{{{NS['x']}}}a", {"href": urllib.parse.quote(book.rel(p, target))})
+        a.text, head.text = head.text, None
+        for child in list(head):
+            a.append(child)
+        head.append(a)
+        linked += 1
+    _tidy_summary(book, root, linked if dropped else None)
+    book.put_xml(p, root)
+    return linked, dropped
+
+
+def add_divider_css(book, page, root):
+    """Append DIVIDER_CSS to the stylesheets the page links, once each. Calibre has already
+    dropped the rules for classes it didn't see, so style.css can't carry it."""
+    for link in root.xpath('//x:link[@rel="stylesheet"][@href]', namespaces=NS):
+        css = _resolve(page, link.get("href"))
+        if css in book.files and b".pn-divider {" not in book.files[css]:
+            book.files[css] = book.files[css] + DIVIDER_CSS.encode("utf-8")
+
+
+def make_divider(book, page):
+    """Take Calibre's article list off a section's page, leaving a divider (the banner goes on
+    in step 6). Returns True if the page changed."""
+    if page not in book.files:
+        return False
+    root = book.xml(page)
+    lists = root.xpath('//x:ul[@class="calibre_feed_list"]', namespaces=NS)
+    for ul in lists:
+        _drop(ul)
+    if lists:
+        book.put_xml(page, root)
+    return bool(lists)
 
 
 def postprocess_epub(path, banners, single_sections, max_images, final_plan=None,
@@ -1497,10 +1716,8 @@ def postprocess_epub(path, banners, single_sections, max_images, final_plan=None
         final = ([final_plan["lead"]] if final_plan["lead"] else []) + \
             [a for s in final_plan["sections"] for a in s["articles"]]
         report["summary_entries_dropped"] = trim_summary(book, [a["title"] for a in final], notes)
-        counts = {}
-        for a in final:
-            counts[a["outlet"]] = counts.get(a["outlet"], 0) + 1
-        trim_glossary(book, counts)
+        # Counted in the book, by the articles' source lines (as verify counts them).
+        trim_glossary(book, outlet_counts(book))
         pages = [p for _, p in book.spine_paths()]
 
     # 3. Article images: drop small ones, keep at most max_images per page.
@@ -1607,6 +1824,7 @@ def postprocess_epub(path, banners, single_sections, max_images, final_plan=None
         if len(tops) == 1 and tops[0].findall("ncx:navPoint", NS):   # one root node above the sections
             tops = tops[0].findall("ncx:navPoint", NS)
         menus_to_park = []
+        report["dividers"] = report["empty_sections_removed"] = 0
         for nav in tops:
             label = "".join(nav.find("ncx:navLabel/ncx:text", NS).itertext()).strip()
             content = nav.find("ncx:content", NS)
@@ -1616,18 +1834,37 @@ def postprocess_epub(path, banners, single_sections, max_images, final_plan=None
                 content.set("src", children[0].find("ncx:content", NS).get("src"))
                 nav.remove(children[0])
                 menus_to_park.append(menu)
+            elif label not in single_sections:
+                # A section's own page is a divider (C2, 21 Dec): its banner only. Today's
+                # Reading lists the articles; the chapter menu keeps them nested under it.
+                menu = book.full(content.get("src").split("#")[0])
+                if not children:          # every article left the book: so does the section
+                    menus_to_park.append(menu)
+                    report["empty_sections_removed"] += 1
+                    continue
+                if make_divider(book, menu):
+                    report["dividers"] += 1
             if label in banners:
                 target = book.full(content.get("src").split("#")[0])
+                divider = label not in single_sections
+                kind = "divider" if divider else "banner"
                 img_path = posixpath.join(posixpath.dirname(book.opf_path),
-                                          f"images/pn-banner-{len(book.items())}.jpg")
+                                          f"images/pn-{kind}-{len(book.items())}.jpg")
                 book.files[img_path] = banners[label]
-                book.add_item(img_path, "image/jpeg", "pnbanner")
+                book.add_item(img_path, "image/jpeg", f"pn{kind}")
                 root = book.xml(target)
                 body = root.find("x:body", NS)
                 if body is not None:
-                    div = etree.Element(f"{{{NS['x']}}}div", {"class": "pn-banner"})
-                    etree.SubElement(div, f"{{{NS['x']}}}img",
-                                     {"src": book.rel(target, img_path), "alt": label})
+                    if divider:            # the page is the picture alone: nothing else on it
+                        for child in list(body):
+                            body.remove(child)
+                        body.text = None
+                    div = etree.Element(f"{{{NS['x']}}}div", {"class": f"pn-{kind}"})
+                    img = etree.SubElement(div, f"{{{NS['x']}}}img",
+                                           {"src": book.rel(target, img_path), "alt": label})
+                    if divider:
+                        img.set("class", "pn-divider-art")
+                        add_divider_css(book, target, root)
                     div.tail = body.text
                     body.text = None
                     body.insert(0, div)
@@ -1656,6 +1893,12 @@ def postprocess_epub(path, banners, single_sections, max_images, final_plan=None
                     guide.remove(ref)
             if len(guide) == 0:      # OPF 2.0 wants at least one reference in a guide
                 book.opf.remove(guide)
+
+    # 7. Today's Reading: each headline links to its article, now that every page that
+    #    leaves the book has left it.
+    report["summary_linked"], dropped = link_summary(book)
+    if dropped:
+        report["summary_entries_dropped"] = report.get("summary_entries_dropped", 0) + dropped
 
     book.save(path)
     return report
@@ -1716,6 +1959,115 @@ def first_paragraph(paragraphs):
     return ""
 
 
+def summary_link_problems(book, page, root, entries, problems):
+    """Each entry links once to an article page in the book with the same headline, no two
+    entries share a target, and CrossInk keeps the whole href. Returns the linked count."""
+    headlines = {}
+    for _, p in book.spine_paths():
+        for h in book.xml(p).xpath('//x:h1[@class="pn-headline"]', namespaces=NS):
+            headlines.setdefault(p, title_key("".join(h.itertext())))
+    targets, linked = {}, 0
+    for li in entries:
+        head = "".join(li.xpath('.//x:span[@class="pn-summary-head"]//text()', namespaces=NS)).strip()
+        links = li.xpath(".//x:a[@href]", namespaces=NS)
+        if len(links) != 1:
+            problems.append(f"the summary entry {head!r} has {len(links)} links, not 1")
+            continue
+        href = links[0].get("href")
+        target = _resolve(page, href)
+        if target is None:
+            problems.append(f"the summary entry {head!r} links outside the book: {href!r}")
+            continue
+        if len(href.encode("utf-8")) > CROSSINK_HREF_MAX:
+            problems.append(f"the summary entry {head!r} has an href longer than {CROSSINK_HREF_MAX} "
+                            f"bytes (CrossInk cuts it): {href!r}")
+        if target not in headlines:
+            problems.append(f"the summary entry {head!r} links to {target}, which isn't an article in the book")
+            continue
+        if headlines[target] != title_key(head):
+            problems.append(f"the summary entry {head!r} links to an article with another headline ({target})")
+        if target in targets:
+            problems.append(f"the summary entries {targets[target]!r} and {head!r} link to the same article")
+        targets.setdefault(target, head)
+        linked += 1
+    extra = len(root.xpath("//x:a", namespaces=NS)) - sum(len(li.xpath(".//x:a", namespaces=NS)) for li in entries)
+    if extra:
+        problems.append(f"the summary has {extra} link(s) outside its entries")
+    return linked
+
+
+def divider_page_problems(book, p, root, problems):
+    """A divider page holds its picture and nothing else: one 480x800 JPEG in div.pn-divider,
+    no text, no list, no link, and the stylesheet carries its no-margin rule."""
+    body = root.find("x:body", NS)
+    imgs = root.xpath("//x:img", namespaces=NS)
+    if root.xpath("//x:a | //x:li", namespaces=NS):
+        problems.append(f"{p}: a section page with an article list or links (it should be a divider)")
+    if "".join(body.itertext()).strip() if body is not None else False:
+        problems.append(f"{p}: the divider page has text besides its picture")
+    if len(imgs) != 1 or imgs[0].getparent().get("class") != "pn-divider" \
+            or imgs[0].get("class") != "pn-divider-art" or body is None or len(body) != 1:
+        problems.append(f"{p}: the divider page should hold only its picture (div.pn-divider > img.pn-divider-art)")
+    elif (info := jpeg_info(book.files.get(_resolve(p, imgs[0].get("src", "")) or "", b""))) is None:
+        problems.append(f"{p}: the divider picture is missing or not a JPEG")
+    elif (info["width"], info["height"]) != DIVIDER_SIZE:
+        problems.append(f"{p}: the divider picture is {info['width']}x{info['height']}, not "
+                        f"{DIVIDER_SIZE[0]}x{DIVIDER_SIZE[1]}")
+    css = b"".join(book.files.get(_resolve(p, link.get("href")) or "", b"")
+                   for link in root.xpath('//x:link[@rel="stylesheet"][@href]', namespaces=NS))
+    if b".pn-divider {" not in css:
+        problems.append(f"{p}: the stylesheet has no .pn-divider rule (margins would move the picture)")
+
+
+def divider_problems(book, linear, problems):
+    """Section pages are dividers (C2): a banner, no article list, no links. Each is followed by
+    its articles, which its chapter entry nests. Returns the number of dividers."""
+    kinds = []
+    for p in linear:
+        root = book.xml(p)
+        if root.xpath('//x:h1[@class="pn-headline"]', namespaces=NS):
+            kinds.append("article")
+        elif root.xpath('//x:p[@class="pn-edition"] | //x:div[@class="pn-myday"]'
+                        ' | //x:h2[@class="pn-glossary-outlet"]', namespaces=NS):
+            kinds.append("page")
+        elif root.xpath('//x:div[@class="pn-divider"]', namespaces=NS):
+            kinds.append("divider")
+            divider_page_problems(book, p, root, problems)
+        elif root.xpath('//x:div[@class="pn-banner"]', namespaces=NS):
+            kinds.append("divider")
+            problems.append(f"{p}: a section page with a banner, not a divider picture")
+        else:
+            kinds.append("other")
+    nested = {}
+    if book.ncx is not None:
+        for nav in book.ncx.iter(f"{{{NS['ncx']}}}navPoint"):
+            content = nav.find("ncx:content", NS)
+            if content is None:
+                continue
+            kids = [book.full(k.find("ncx:content", NS).get("src", "").split("#")[0])
+                    for k in nav.findall("ncx:navPoint", NS) if k.find("ncx:content", NS) is not None]
+            nested.setdefault(book.full(content.get("src", "").split("#")[0]), kids)
+    count = 0
+    for i, (p, kind) in enumerate(zip(linear, kinds)):
+        if kind != "divider":
+            continue
+        count += 1
+        following = []
+        for q, k in zip(linear[i + 1:], kinds[i + 1:]):
+            if k in ("divider", "page"):
+                break
+            if k == "article":
+                following.append(q)
+        if not following:
+            problems.append(f"{p}: a section divider with no article after it")
+        if p not in nested:
+            problems.append(f"{p}: a section divider without a chapter entry")
+        elif nested[p] != following:
+            problems.append(f"{p}: the chapter entry nests {len(nested[p])} article(s), "
+                            f"the section has {len(following)}")
+    return count
+
+
 def verify_layout(book):
     """The summary, the end of the book, the decks and the end marks (formatting round 1)."""
     problems, lines = [], []
@@ -1741,22 +2093,20 @@ def verify_layout(book):
     if last is None or not last.xpath('//x:h2[@class="pn-glossary-outlet"]', namespaces=NS):
         problems.append("the last page in the reading order isn't the glossary")
 
-    # The summary is the first page read: no <h1>, no links, no ratings, one description at most.
+    # The summary is the first page read: no <h1>, no ratings; each entry's headline links
+    # to its own article (C2, 21 Dec), and CrossInk lists those links under Footnotes.
     first = book.xml(linear[0][1]) if linear else None
     if first is None or not first.xpath('//x:p[@class="pn-edition"]', namespaces=NS):
         problems.append("the first page in the reading order isn't the summary")
     else:
         if first.xpath("//x:h1", namespaces=NS):
             problems.append("the summary has an <h1>")
-        if first.xpath("//x:a", namespaces=NS):
-            problems.append("the summary has links")
         if "AllSides" in "".join(first.itertext()):
             problems.append("the summary shows AllSides ratings")
         descs = first.xpath('//x:span[@class="pn-summary-desc"]', namespaces=NS)
-        if len(descs) > 1:
-            problems.append(f"the summary has {len(descs)} descriptions (only the lead story keeps one)")
         entries = first.xpath('//x:ul[@class="pn-summary-list"]/x:li', namespaces=NS)
-        lines.append(f"Summary:  {len(entries)} entries, {len(descs)} description(s)")
+        linked = summary_link_problems(book, linear[0][1], first, entries, problems)
+        lines.append(f"Summary:  {len(entries)} entries, {linked} linked, {len(descs)} with a summary")
         # It lists exactly the articles in the book, and its count says so.
         listed = sorted(title_key("".join(li.xpath('.//x:span[@class="pn-summary-head"]//text()', namespaces=NS)))
                         for li in entries)
@@ -1789,15 +2139,13 @@ def verify_layout(book):
                 problems.append(f"the glossary counts {m.group(1) if m else '?'} for {name}, "
                                 f"the book has {in_book.get(name, 0)}")
 
-    # Section pages: the banner names the section, so Calibre's heading under it is gone;
-    # and a section in the reading order has at least one article.
+    # Section pages: the banner names the section, so Calibre's heading under it is gone.
     for _, p in linear:
         root = book.xml(p)
         if root.xpath('//*[contains(concat(" ", normalize-space(@class), " "), " calibre_feed_title ")]'):
             problems.append(f"{p}: the section name is repeated under the banner")
-        for ul in root.xpath('//x:ul[@class="calibre_feed_list"]', namespaces=NS):
-            if not ul.xpath("x:li", namespaces=NS):
-                problems.append(f"{p}: an empty section")
+    dividers = divider_problems(book, [p for _, p in linear], problems)
+    lines.append(f"Sections: {dividers} divider page(s)")
 
     # Source links: break spaces in the visible text only, never in the href.
     for _, p in book.spine_paths():
@@ -2375,8 +2723,17 @@ def cmd_build(args):
                 exclude |= missing
                 plan["failed_articles"] = sorted(missing)
 
-            banners = {s["name"]: make_banner(paper, s["name"]) for s in recipe_plan(paper, plan)["sections"]}
             singles = {s["name"] for s in recipe_plan(paper, plan)["sections"] if s["single"]}
+            # Banners for the one-page parts, a full-page divider picture for each section.
+            art = {s["name"]: s.get("divider_art") for s in paper["sections"]}
+            banners = {}
+            for s in recipe_plan(paper, plan)["sections"]:
+                if s["single"]:
+                    banners[s["name"]] = make_banner(paper, s["name"])
+                    continue
+                banners[s["name"]], art_warnings = make_divider_page(paper, s["name"], art.get(s["name"]))
+                for w in art_warnings:
+                    log(f"WARNING: {w}")
             # The final article list: what was downloaded, then balanced (ADR 0010).
             drop_missing(plan, missing)
             trimmed, notes = rebalance(paper, plan)

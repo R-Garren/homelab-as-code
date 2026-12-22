@@ -1,6 +1,6 @@
 # Week 13: finish Pocket News, then the server cleanup
 
-**Date:** 19 Dec 2026 · **Status:** in progress. A4 done: the WireGuard revoke fix (PR #13) is tested on the test VM and on production since 19 Dec. A5 and A6 (the Portainer socket gap and `portainer_stacks` in `--check`) are fixed (PR #15), tested on the test VM, and on production since 19 Dec. B1 (docs catch-up) merged (PR #16). B9 adds CI for the news code and the stacks (PR #17), no server change. B10 adds tests in `tests/` that CI runs, no server change. A7 (Pocket News small items, PR #19) is tested on the test VM, and on production since 20 Dec 08:50; its first morning build on 21 Dec passed. A8 releases `v2.3.0` and tags `week-13` (PR #20). B3 (apt `lock_timeout`) is tested on the test VM, including two runs from zero, and on production since 21 Dec. C1 (Pocket News: Financial and Technology refocused, Science removed) is tested on the test VM, and on production since 21 Dec (PR #22). C2 (Pocket News: summaries and links on Today's Reading, section pages as full-page divider pictures) is tested on the test VM; not yet on production
+**Date:** 19 Dec 2026 · **Status:** in progress. A4 done: the WireGuard revoke fix (PR #13) is tested on the test VM and on production since 19 Dec. A5 and A6 (the Portainer socket gap and `portainer_stacks` in `--check`) are fixed (PR #15), tested on the test VM, and on production since 19 Dec. B1 (docs catch-up) merged (PR #16). B9 adds CI for the news code and the stacks (PR #17), no server change. B10 adds tests in `tests/` that CI runs, no server change. A7 (Pocket News small items, PR #19) is tested on the test VM, and on production since 20 Dec 08:50; its first morning build on 21 Dec passed. A8 releases `v2.3.0` and tags `week-13` (PR #20). B3 (apt `lock_timeout`) is tested on the test VM, including two runs from zero, and on production since 21 Dec. C1 (Pocket News: Financial and Technology refocused, Science removed) is tested on the test VM, and on production since 21 Dec (PR #22). C2 (Pocket News: summaries and links on Today's Reading, section pages as full-page divider pictures) is tested on the test VM, and on production since 21 Dec (PR #23); the first real issue with C1 and C2, 22 Dec, built with 28 articles and no failed feed. B12 (retries for the image pulls and Docker's GPG key) is tested on the test VM, including a run from zero; not yet on production
 
 Part A finishes Pocket News (Week 12's open items); part B is the rest of the server cleanup, one change per day, test VM first. Pocket News' own Week 13 items so far (issue No. 3, the date-first title, the X4 on CrossInk 2.0.0) are recorded in the [Week 12 build log](week-12.md).
 
@@ -412,7 +412,7 @@ Run by me; results as I reported them.
 
 ### Open item from B3
 
-- **B12: downloads without retries.** `portainer : Run the Portainer container` pulls its image inside the task, with no retries, and its `no_log` (the container's env holds the setup token) hides a failed pull: run 1 above showed only "censored". The `backup` role's `alpine` pull and `docker : Download Docker's GPG key` have no retries either. Idea: a separate `docker_image` pull task before "Run the Portainer container", with `retries`/`until` and without `no_log` (an image pull holds no secret), and the same for the other two. Not in this change.
+- **B12: downloads without retries** (fixed 22 Dec, [below](#b12-retries-for-the-downloads)). `portainer : Run the Portainer container` pulls its image inside the task, with no retries, and its `no_log` (the container's env holds the setup token) hides a failed pull: run 1 above showed only "censored". The `backup` role's `alpine` pull and `docker : Download Docker's GPG key` have no retries either. Idea: a separate `docker_image` pull task before "Run the Portainer container", with `retries`/`until` and without `no_log` (an image pull holds no secret), and the same for the other two. Not in this change.
 
 ## C1: Financial and Technology refocused, Science removed
 
@@ -486,7 +486,7 @@ A throwaway image `pocket-news-test:news-c1-sections` from the branch's commit, 
 
 ### C1 on production (21 Dec)
 
-PR #22 merged 21 Dec at 15:58 EST (`34144bc`). On production (as I reported it). No `site.yml` run. The first morning paper with it is 22 Dec 04:30, together with C2 if C2 is merged by 22:00; unverified until then.
+PR #22 merged 21 Dec at 15:58 EST (`34144bc`). On production (as I reported it). No `site.yml` run. The first morning paper with it is 22 Dec 04:30, together with C2: it built with 28 articles ([below](#c2-on-production-21-dec-about-1700)).
 
 ## C2: summaries and links on Today's Reading, section pages as dividers
 
@@ -550,3 +550,51 @@ My request: the section dividers were too empty; make each one a full-page pictu
 ### Docs
 
 [ADR 0010](../adr/0010-pocket-news.md) (amended: the order of the paper, the post-processing step, what changed from 18 Dec and why, the divider pictures); the [runbook](../runbooks/pocket-news.md) (what the paper looks like, the `verify` table and report, the ABC filter and `(?-i:…)`, the divider pictures and `divider_art`); [`tests/README.md`](../../tests/README.md).
+
+### C2 on production (21 Dec, about 17:00)
+
+PR #23 merged 21 Dec at 17:00 EST (`d227498`). On production, as I reported it.
+
+- **A test build on production** (about 17:05, `--no-library`): 24 articles, 24 linked, 4 dividers, 0 failed feeds.
+- Five article pages failed with HTTP 403, and Politics was trimmed to 2/2/2.
+- The first real issue with C1 and C2 is 22 Dec 04:30: below.
+
+**The first real issue (22 Dec, 04:30 build on production):**
+
+- `done: 2026-12-22 Tuesday, 28 articles, 0 failed feed(s), 33 skipped`.
+- Homelab status from 04:20:01: all OK.
+- The filtered log had no failed article pages, HTTP errors, `balance`, `VERIFY` or `build failed` lines. The Hill stays.
+- **On the X4 (as I reported it at 09:21, while still reading):** everything looks good so far.
+
+## B12: retries for the downloads
+
+Branch `fix-download-retries`, 22 Dec. Server change: the `portainer`, `backup` and `docker` roles.
+
+### The problem
+
+On 21 Dec, a one-off Docker Hub timeout stopped a from-zero `site.yml` at `portainer : Run the Portainer container`, and its `no_log` hid the reason ([B3](#from-zero-01-fresh-install-then-siteyml-straight-away)). None of the roles' own downloads was retried: Portainer's image, the backup's `alpine` image, and Docker's GPG key.
+
+### The fix
+
+- **`portainer`:** a new task, "Pull the Portainer image", just before "Run the Portainer container". It has no `no_log`, because it never gets the setup token, so a failed pull shows its error. The run task keeps its `no_log`.
+- **`backup` and `docker`:** the same retries on the `alpine` pull and on the GPG key.
+- **`retries: 3`, `delay: 10`** (my choice): in ansible-core 2.21.6 that's 4 attempts (`task_executor.py`: one run plus the retries), though its failure output says `"attempts": 3`. `retries: 5` would ride out longer outages but take about 4 minutes of the 10-minute RTO.
+- **Only a missing image is pulled:** `docker_image` with `source: pull` and no `force_source`.
+- **Limits:** a wrong tag also gets 4 attempts. A pull that hangs without an error isn't cut off (the module sets no timeout on it).
+
+### Tests (22 Dec)
+
+1. **GPG key, on WSL:** the role's own task against a local server. Two 503 answers, then a 200: passed on attempt 3, 22 s. Always 503: failed after 4 attempts, 32 s, with "HTTP Error 503: Service Unavailable" shown.
+2. **Docker Hub blocked, on the test VM** (checkpoint `14-before-b12` first; `registry-1.docker.io` pointed at 192.0.2.1 in `/etc/hosts`), with `site.yml` started at the pull task:
+   - Both images present: both pull tasks `ok`, `ok=28 changed=0`, 14 s.
+   - Portainer 2.45.6 requested: 4 attempts, 2 m 35 s, then `dial tcp 192.0.2.1:443: i/o timeout` in plain text. The play stopped before "Run the Portainer container"; Portainer stayed on 2.45.4 and wasn't restarted.
+3. **Recovery, on the test VM:** `alpine` deleted and the block removed during the run: the first attempt failed, the first retry pulled it, `ok=12 changed=1`, 51 s. With the block gone and `alpine` deleted again: pulled on the first try, 9 s. Then `ok=28 changed=0`.
+4. **From zero** (`01-fresh-install` restored, `site.yml` straight away): `ok=79 changed=47 failed=0`, 8 m 32 s; no download needed a retry. The second run right after: `ok=71 changed=0 failed=0`, 45 s. Less than 90 s after that, all six containers were up, with `news`, `pihole` and `wireguard` healthy; 0 failed units, Docker 29.10.2.
+
+### Docs
+
+The [portainer](../../roles/portainer/README.md), [backup](../../roles/backup/README.md), [docker](../../roles/docker/README.md) and [portainer_stacks](../../roles/portainer_stacks/README.md) role READMEs; [restore.md](../runbooks/restore.md) Part 2 step 1: all six containers, and what to do if one is missing.
+
+### Open item from B12
+
+- **B13: a stack that fails to deploy is silent.** Read in Portainer 2.45.4's source, not tested: creating a stack answers 200 before any image is pulled. If a pull then fails, the stack gets the error status, but `site.yml` is already green, and running it again skips the stack because its name exists. The Git poll redeploys only after a new commit. Idea: wait for the stacks, then fail with Portainer's own error message. Its redeploy steps in `restore.md` are untested too.

@@ -16,7 +16,7 @@ All tasks are in `tasks/main.yml`, in this order:
 | Task | What it does |
 | --- | --- |
 | Create the backup directory | `backup_dir`, owned by root, mode `0700`. The archives hold password hashes and NPM's private key. |
-| Pull the backup helper image | Pulls `backup_helper_image` now, so the nightly run doesn't depend on Docker Hub. |
+| Pull the backup helper image | Pulls `backup_helper_image` now if it's missing, so the nightly run doesn't depend on Docker Hub. Up to 4 attempts, 10 s apart. |
 | Install the backup script | `/usr/local/bin/homelab-backup.sh` from `templates/homelab-backup.sh.j2`, mode `0750`, checked with `bash -n` before it's put in place. |
 | Install the backup service unit | `/etc/systemd/system/homelab-backup.service`: a `oneshot` service that runs the script. Notifies `Reload systemd`. |
 | Install the backup timer unit | `/etc/systemd/system/homelab-backup.timer`: runs the service at `backup_schedule`. Notifies `Reload systemd` and `Restart backup timer`. |

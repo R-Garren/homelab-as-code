@@ -113,7 +113,23 @@ Used in the disaster-recovery drill and in a real disaster. Start a timer at ste
    ```
    On a fresh install, unattended-upgrades often runs right after boot and holds the apt locks. Each apt task waits up to 10 minutes for them (`lock_timeout: 600` in `site.yml`) instead of failing, so this step can take that much longer, and that wait could push a real recovery past the 10-minute RTO target.
 
-   Wait until `docker ps` shows `pihole`, `unbound`, `npm` and `portainer` running. The stacks deploy in the background for a minute or two after the playbook ends. The volumes exist now, but hold fresh, empty data.
+   Portainer's image, the backup's `alpine` image and Docker's GPG key are each tried up to 4 times, 10 s apart. If one still fails, the playbook stops with the error: fix it and run `site.yml` again.
+
+   Wait until `docker ps` shows all six containers running: `portainer`, `pihole`, `unbound`, `npm`, `wireguard` and `news`. The stacks deploy in the background for a minute or two after the playbook ends; `news` can take longer, because Portainer builds its image on the server. Don't wait for `news` or `wireguard` before step 2: DNS needs neither. The volumes exist now, but hold fresh, empty data.
+
+   **If one is missing after a few minutes,** its stack probably failed to deploy, for example on a Docker Hub timeout. `site.yml` stays green when that happens, and running it again doesn't help: it skips a stack whose name already exists.
+
+   | Missing | Stack |
+   | --- | --- |
+   | `pihole`, `unbound` | `dns` |
+   | `npm` | `proxy` |
+   | `wireguard` | `vpn` |
+   | `news` | `news` |
+
+   1. Read the reason: `ssh "$HOST" "docker logs --since 30m portainer 2>&1 | tail -50"` (with `HOST` set as in step 2).
+   2. Open Portainer. On a rebuilt server `https://portainer.home.arpa` doesn't work yet, so use the SSH tunnel from the [portainer role's README](../../roles/portainer/README.md#notes) and log in as `admin`.
+   3. **Stacks** → the stack → redeploy it from Git, then check `docker ps` again.
+   4. If `portainer` itself is missing, the playbook failed: read its error and run `site.yml` again.
 2. **Copy all four archives** from one run to the server:
    ```bash
    HOST=test-homelab

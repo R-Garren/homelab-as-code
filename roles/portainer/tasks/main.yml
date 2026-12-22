@@ -65,6 +65,17 @@
     - portainer_socket_stale | bool
     - ansible_check_mode
 
+# Pulled here, not inside "Run the Portainer container": that task's no_log would hide why a
+# pull failed (B12, Week 13). No secret here, so no no_log. Only pulls when the image is missing.
+- name: Pull the Portainer image
+  community.docker.docker_image:
+    name: "{{ portainer_image }}"
+    source: pull
+  register: portainer_image_pull
+  until: portainer_image_pull is succeeded
+  retries: 3
+  delay: 10
+
 # No published ports: NPM reaches Portainer as portainer:9443 over the proxy network.
 # An empty list alone is not enough: by default docker_container only checks that the
 # listed ports exist, so 'strict' makes it remove the old 9443.

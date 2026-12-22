@@ -182,6 +182,7 @@ Used in the disaster-recovery drill and in a real disaster. Start a timer at ste
 
 ## Notes
 
+- **No archive of `dns_pihole_data`?** [pihole-lists.md](pihole-lists.md) has production's blocklists and allowed domains, and the steps to add them by hand.
 - **File owners.** The archives are made and unpacked by BusyBox `tar` in an Alpine container, while Pi-hole and NPM run on other images. Owners are stored as numbers, but a user name that exists in both images with a different number could be mapped wrongly. Step 3 and step 5 compare numeric owners for that reason. If they differ, add `--numeric-owner` to the `tar` command here and in the backup script.
 - **Quote the whole remote command.** `ssh` joins its arguments into one line for the server's shell, so quotes inside an unquoted command are lost: `ssh host docker ps --format '{{.Names}}'` fails with "accepts no arguments". Write `ssh host "docker ps --format '{{.Names}}'"`: double quotes around the command, single quotes inside it.
 - **Pi-hole's password** comes from the stack's `PIHOLE_PASSWORD` variable, not from the restored `pihole.toml`, so the password in Vault keeps working after a restore.

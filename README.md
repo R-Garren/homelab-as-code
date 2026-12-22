@@ -148,7 +148,7 @@ Every control, how to check it on a running server, and the risks accepted along
 | --- | --- |
 | [Getting started](docs/getting-started.md) | Install, secrets, HTTPS, remote access, backups and CI in detail |
 | [Security baseline](docs/security-baseline.md) | Controls, how to verify them, accepted risks and known gaps |
-| [Runbooks](docs/runbooks/) | [Cutover](docs/runbooks/cutover.md) · [Restore](docs/runbooks/restore.md) · [Disaster recovery](docs/runbooks/disaster-recovery.md) · [WireGuard](docs/runbooks/wireguard.md) · [Pocket News](docs/runbooks/pocket-news.md) |
+| [Runbooks](docs/runbooks/) | [Cutover](docs/runbooks/cutover.md) · [Restore](docs/runbooks/restore.md) · [Disaster recovery](docs/runbooks/disaster-recovery.md) · [WireGuard](docs/runbooks/wireguard.md) · [Pi-hole's lists](docs/runbooks/pihole-lists.md) · [Pocket News](docs/runbooks/pocket-news.md) |
 | [Architecture decisions](docs/adr/) | Eleven ADRs, from keeping `sudo-rs` to the Pocket News daily paper and its status file |
 | [Build logs](docs/build-log/) | What I did each week, what broke and how I fixed it |
 | [Network](docs/network/) | [IP plan](docs/network/ip-plan.md) · [Topology](docs/network/current-topology.md) · [Migration runbook](docs/network/migration-runbook.md) |

@@ -1,0 +1,76 @@
+---
+# Wait for the stacks, and fail if one didn't deploy (B13). Portainer answers 200 before it
+# pulls an image, so a failed pull is only visible here. site.yml includes this file in
+# post_tasks: every role has finished and every handler has run by then, so a failed stack
+# can't stop the backup role or lose an SSH restart. Portainer deploys one stack at a time.
+- name: List the stacks after the deploys started
+  ansible.builtin.uri:
+    url: "{{ portainer_stacks_api }}/stacks"
+    validate_certs: false
+    headers: "{{ portainer_stacks_headers }}"
+  register: portainer_stacks_now
+  check_mode: false   # read-only
+  no_log: true   # the answer includes every stack's env
+
+# Stacks this run started (even if they're done by now, so the output says so), plus any
+# that Portainer is deploying itself, for example after a Git poll. In portainer_stacks_list's order.
+- name: Save what to wait for
+  ansible.builtin.set_fact:
+    portainer_stacks_deadline: "{{ now().timestamp() | int + portainer_stacks_wait_seconds | int }}"
+    portainer_stacks_waiting: >-
+      {%- set waiting = [] -%}
+      {%- for name in portainer_stacks_list | map(attribute='name') -%}
+      {%-   for stack in portainer_stacks_now.json | default([], true) if stack.Name == name
+              and (stack.Status | int == 3 or name in portainer_stacks_started) -%}
+      {%-     set _ = waiting.append({'name': name, 'id': stack.Id}) -%}
+      {%-   endfor -%}
+      {%- endfor -%}
+      {{ waiting }}
+  no_log: true
+
+- name: Wait for each stack that is deploying
+  ansible.builtin.include_tasks: wait_one.yml
+  loop: "{{ portainer_stacks_waiting }}"
+  loop_control:
+    loop_var: portainer_stacks_item
+    label: "{{ portainer_stacks_item.name }}"
+
+- name: List the stacks after the wait
+  ansible.builtin.uri:
+    url: "{{ portainer_stacks_api }}/stacks"
+    validate_certs: false
+    headers: "{{ portainer_stacks_headers }}"
+  register: portainer_stacks_after
+  when: portainer_stacks_waiting | length > 0
+  check_mode: false   # read-only
+  no_log: true
+
+- name: Save the final state of the stacks
+  ansible.builtin.set_fact:
+    portainer_stacks_final: >-
+      {{ (portainer_stacks_now if portainer_stacks_after is skipped else portainer_stacks_after).json | default([], true) }}
+  no_log: true
+
+- name: Save which stacks failed
+  ansible.builtin.set_fact:
+    portainer_stacks_failed_names: >-
+      {{ portainer_stacks_final | selectattr('Status', 'equalto', 4) | map(attribute='Name')
+         | select('in', portainer_stacks_list | map(attribute='name') | list) | list }}
+  no_log: true
+
+- name: Look up what the failed stacks still run
+  ansible.builtin.include_tasks: running.yml
+
+- name: Work out the report
+  ansible.builtin.include_tasks: report.yml
+
+- name: Warn about stopped stacks
+  ansible.builtin.debug:
+    msg: "{{ portainer_stacks_warnings }}"
+  when: portainer_stacks_warnings | length > 0
+
+- name: Fail if a stack didn't deploy
+  ansible.builtin.assert:
+    that: portainer_stacks_failures | length == 0
+    fail_msg: "{{ portainer_stacks_failures }}"
+    quiet: true

@@ -1,0 +1,27 @@
+---
+# Wait for one stack (wait.yml loops over this file). A stack that's still deploying at the
+# deadline isn't an error here: the report at the end of wait.yml says so.
+- name: "Wait for stack {{ portainer_stacks_item.name }}"
+  block:
+    - name: "Wait for Portainer to finish {{ portainer_stacks_item.name }}"
+      ansible.builtin.uri:
+        url: "{{ portainer_stacks_api }}/stacks/{{ portainer_stacks_item.id }}"
+        validate_certs: false
+        headers: "{{ portainer_stacks_headers }}"
+      register: portainer_stacks_one
+      until: portainer_stacks_one.status == 200 and (portainer_stacks_one.json | default({})).Status | default(3) | int != 3
+      retries: "{{ [((portainer_stacks_deadline | int - now().timestamp() | int) / portainer_stacks_wait_delay) | int, 1] | max }}"
+      delay: "{{ portainer_stacks_wait_delay }}"
+      check_mode: false   # read-only
+      no_log: true   # the answer includes the stack's env
+  rescue:
+    - name: "Report no result for {{ portainer_stacks_item.name }}"
+      ansible.builtin.debug:
+        msg: "{{ portainer_stacks_item.name }}: no result before the wait ended."
+
+- name: "Report {{ portainer_stacks_item.name }}"
+  ansible.builtin.debug:
+    msg: >-
+      {{ portainer_stacks_item.name }}:
+      {{ {1: 'deployed.', 2: 'stopped.', 4: 'FAILED, the reason is at the end of the run.'}[
+           (portainer_stacks_one.json | default({})).Status | default(3) | int] | default('not finished.') }}

@@ -16,3 +16,11 @@
     - portainer_stacks
     - backup
     - homelab_status
+  # After every role and handler, so a stack that fails to deploy can't stop them (B13).
+  # Skipped when --check stopped early because there's no Portainer admin yet.
+  post_tasks:
+    - name: Check that every stack deployed
+      ansible.builtin.include_role:
+        name: portainer_stacks
+        tasks_from: wait.yml
+      when: portainer_stacks_started is defined

@@ -1,0 +1,104 @@
+---
+# Runs portainer_stacks' real report tasks (roles/portainer_stacks/tasks/report.yml) on made-up
+# stacks: which ones fail the run, and that no env value, password or token is printed.
+# Local only: no host, no Portainer, no real secret.
+#   ansible-playbook -i localhost, tests/portainer_stacks_report.yml
+- name: Test the stack report
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    portainer_stacks_list:
+      - {name: dns, env: [{name: PIHOLE_PASSWORD, value: made-up-pihole-pw}, {name: PIHOLE_DHCP_START, value: ""}]}
+      - {name: news, env: []}
+    portainer_stacks_admin_password: made-up-admin-pw
+    portainer_stacks_setup_token: made-up-setup-token
+    portainer_stacks_headers: {Authorization: "Bearer made.up.jwt"}
+    pull_error: "failed to pull: dial tcp 192.0.2.1:443: i/o timeout"
+    portainer_stacks_cases:
+      - name: all active
+        stacks: [{Name: dns, Status: 1}, {Name: news, Status: 1}]
+        failures: 0
+      - name: a stopped stack is a warning, not a failure
+        stacks: [{Name: dns, Status: 1}, {Name: news, Status: 2}]
+        failures: 0
+        warnings: 1
+        expect: ["WARNING: news is stopped"]
+      - name: a failed stack with nothing running, and an empty env value
+        stacks:
+          - Name: dns
+            Status: 4
+            Env: [{name: PIHOLE_DHCP_START, value: ""}, {name: EMPTY}]
+            DeploymentStatus: [{Status: 3}, {Status: 4, Message: "{{ pull_error }}"}]
+        failures: 1
+        expect: ["dns: the deploy failed and nothing is running", "Portainer says: {{ pull_error }}"]
+        never: ["***"]
+      - name: a failed stack that still runs
+        stacks: [{Name: dns, Status: 4, DeploymentStatus: [{Status: 4, Message: "{{ pull_error }}"}]}]
+        running: {dns: [pihole, unbound]}
+        failures: 1
+        expect: ["the service is still up on its old version (running: pihole, unbound)", "{{ pull_error }}"]
+      - name: every secret is masked
+        stacks:
+          - Name: news
+            Status: 4
+            Env: [{name: A, value: secret}, {name: B, value: secret-and-longer}]
+            DeploymentStatus:
+              - Message: "x made-up-pihole-pw made-up-admin-pw made-up-setup-token made.up.jwt secret-and-longer secret y"
+        failures: 1
+        expect: ["Portainer says: x *** *** *** *** *** *** y"]
+        never: [made-up, made.up.jwt, secret, longer]
+      - name: an env file error is not shown
+        stacks:
+          - Name: dns
+            Status: 4
+            DeploymentStatus:
+              - Message: "failed to read /data/compose/1/stack.env: line 1: unterminated quoted value 'half-a-passw"
+        failures: 1
+        expect: ["open the stack in Portainer"]
+        never: [half-a-passw]
+      - name: a failed stack without a reason
+        stacks: [{Name: news, Status: 4, DeploymentStatus: null, Env: null}]
+        failures: 1
+        expect: ["Portainer says: no reason"]
+      - name: the redeploy request failed, with a secret in its answer
+        stacks: [{Name: news, Status: 4, DeploymentStatus: [{Status: 4, Message: "{{ pull_error }}"}]}]
+        request_errors: {news: {status: 500, reason: "clone failed made-up-pihole-pw: could not resolve github.com"}}
+        failures: 1
+        expect:
+          - "The redeploy request itself failed (HTTP 500): clone failed ***: could not resolve github.com"
+          - "from the earlier deploy: {{ pull_error }}"
+        never: [made-up-pihole-pw, "Portainer says"]
+      - name: the redeploy request got no answer
+        stacks: [{Name: news, Status: 4}]
+        request_errors: {news: {status: -1, reason: timed out}}
+        failures: 1
+        expect: ["The redeploy request itself failed (no HTTP answer): timed out"]
+      - name: the redeploy request failed with an env file error
+        stacks: [{Name: dns, Status: 4}]
+        request_errors: {dns: {status: 500, reason: "stack.env: line 1: unterminated quoted value 'half-a-passw"}}
+        failures: 1
+        expect: ["HTTP 500", "not shown"]
+        never: [half-a-passw]
+      - name: still deploying when the wait ended
+        stacks: [{Name: news, Status: 3}]
+        failures: 1
+        expect: ["news: still deploying", "It has not failed"]
+      - name: an unknown status
+        stacks: [{Name: news, Status: 7}]
+        failures: 1
+        expect: ["news: unknown status 7"]
+      - name: two failures, both reported
+        stacks: [{Name: dns, Status: 4}, {Name: news, Status: 4}]
+        failures: 2
+        expect: ["dns: the deploy failed", "news: the deploy failed"]
+      - name: a stack this repo doesn't manage is ignored
+        stacks: [{Name: other, Status: 4}]
+        failures: 0
+  tasks:
+    - name: Run every case
+      ansible.builtin.include_tasks: tasks/portainer_stacks_report_case.yml
+      loop: "{{ portainer_stacks_cases }}"
+      loop_control:
+        loop_var: portainer_stacks_case
+        label: "{{ portainer_stacks_case.name }}"

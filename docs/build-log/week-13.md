@@ -1,6 +1,6 @@
 # Week 13: finish Pocket News, then the server cleanup
 
-**Date:** 19 Dec 2026 · **Status:** in progress. A4 done: the WireGuard revoke fix (PR #13) is tested on the test VM and on production since 19 Dec. A5 and A6 (the Portainer socket gap and `portainer_stacks` in `--check`) are fixed (PR #15), tested on the test VM, and on production since 19 Dec. B1 (docs catch-up) merged (PR #16). B9 adds CI for the news code and the stacks (PR #17), no server change. B10 adds tests in `tests/` that CI runs, no server change. A7 (Pocket News small items, PR #19) is tested on the test VM, and on production since 20 Dec 08:50; its first morning build on 21 Dec passed. A8 releases `v2.3.0` and tags `week-13` (PR #20). B3 (apt `lock_timeout`) is tested on the test VM, including two runs from zero, and on production since 21 Dec. C1 (Pocket News: Financial and Technology refocused, Science removed) is tested on the test VM, and on production since 21 Dec (PR #22). C2 (Pocket News: summaries and links on Today's Reading, section pages as full-page divider pictures) is tested on the test VM, and on production since 21 Dec (PR #23); the first real issue with C1 and C2, 22 Dec, built with 28 articles and no failed feed. B12 (retries for the image pulls and Docker's GPG key) is tested on the test VM, including a run from zero; not yet on production
+**Date:** 19 Dec 2026 · **Status:** in progress. A4 done: the WireGuard revoke fix (PR #13) is tested on the test VM and on production since 19 Dec. A5 and A6 (the Portainer socket gap and `portainer_stacks` in `--check`) are fixed (PR #15), tested on the test VM, and on production since 19 Dec. B1 (docs catch-up) merged (PR #16). B9 adds CI for the news code and the stacks (PR #17), no server change. B10 adds tests in `tests/` that CI runs, no server change. A7 (Pocket News small items, PR #19) is tested on the test VM, and on production since 20 Dec 08:50; its first morning build on 21 Dec passed. A8 releases `v2.3.0` and tags `week-13` (PR #20). B3 (apt `lock_timeout`) is tested on the test VM, including two runs from zero, and on production since 21 Dec. C1 (Pocket News: Financial and Technology refocused, Science removed) is tested on the test VM, and on production since 21 Dec (PR #22). C2 (Pocket News: summaries and links on Today's Reading, section pages as full-page divider pictures) is tested on the test VM, and on production since 21 Dec (PR #23); the first real issue with C1 and C2, 22 Dec, built with 28 articles and no failed feed. B12 (retries for the image pulls and Docker's GPG key) is tested on the test VM, including a run from zero, and on production since 22 Dec (PR #24). B13 (`site.yml` waits for the stacks and fails if one didn't deploy) is tested on the test VM, including a run from zero; not yet on production
 
 Part A finishes Pocket News (Week 12's open items); part B is the rest of the server cleanup, one change per day, test VM first. Pocket News' own Week 13 items so far (issue No. 3, the date-first title, the X4 on CrossInk 2.0.0) are recorded in the [Week 12 build log](week-12.md).
 
@@ -595,6 +595,120 @@ On 21 Dec, a one-off Docker Hub timeout stopped a from-zero `site.yml` at `porta
 
 The [portainer](../../roles/portainer/README.md), [backup](../../roles/backup/README.md), [docker](../../roles/docker/README.md) and [portainer_stacks](../../roles/portainer_stacks/README.md) role READMEs; [restore.md](../runbooks/restore.md) Part 2 step 1: all six containers, and what to do if one is missing.
 
+### B12 on production (22 Dec, about 10:00)
+
+PR #24 merged 22 Dec (`f4d628a`). Run by me; results as I reported them.
+
+- **Dry run** (`site.yml --check --diff`): `ok=72 changed=2 failed=0`: package updates, and the known false positive on Docker's GPG key.
+- **The real run:** `ok=72 changed=1 failed=0`. The change was the package updates only (kernel 7.0.0-56 and its tools). Both pull tasks were `ok`, Docker stayed on 29.10.2, and no container restarted.
+- **After:** I rebooted by hand for the kernel. Up at 10:03:03 on `7.0.0-56-generic`, all six containers up (`news`, `pihole` and `wireguard` healthy), 0 failed units, no `reboot-required`.
+
 ### Open item from B12
 
-- **B13: a stack that fails to deploy is silent.** Read in Portainer 2.45.4's source, not tested: creating a stack answers 200 before any image is pulled. If a pull then fails, the stack gets the error status, but `site.yml` is already green, and running it again skips the stack because its name exists. The Git poll redeploys only after a new commit. Idea: wait for the stacks, then fail with Portainer's own error message. Its redeploy steps in `restore.md` are untested too.
+- **B13: a stack that fails to deploy is silent** (fixed 22 Dec, [below](#b13-fail-when-a-stack-doesnt-deploy)). Read in Portainer 2.45.4's source, not tested: creating a stack answers 200 before any image is pulled. If a pull then fails, the stack gets the error status, but `site.yml` is already green, and running it again skips the stack because its name exists. The Git poll redeploys only after a new commit. Idea: wait for the stacks, then fail with Portainer's own error message. Its redeploy steps in `restore.md` are untested too.
+
+## B13: fail when a stack doesn't deploy
+
+Branch `fix-stack-deploy-check`, 22 Dec. Server change: the `portainer_stacks` role and `site.yml`.
+
+### The problem
+
+Portainer answers 200 when it has cloned the repo, before it pulls an image. If the pull then fails, the stack gets the error status, but `site.yml` has already moved on, and a second run skips the stack because its name exists.
+
+### What Portainer does (2.45.4 source, 22 Dec)
+
+- **`Status`** in `GET /stacks`: 1 active, 2 stopped by hand, 3 deploying, 4 failed. The reason is the last `DeploymentStatus` message. The answer also holds the stack's env, so every call keeps `no_log`.
+- **A redeploy of a failed stack runs `compose down` first**, then deploys. Volumes are kept. The UI's "Pull and redeploy" does the same.
+- **A failed stack can still be running.** When a Git-poll update fails on its pull, the old containers stay up. The poll tries that one again every 5 minutes.
+- **One deploy at a time,** each with a 15-minute limit, **but not strictly in the order they were created** (seen in run 2, below). `dns` was first there; nothing guarantees it.
+- **"Polling: 5m" on a stack's page is only the Git source's interval setting.** The page showed it on a stack whose first deploy had failed. What a poll really updates is the source's `lastSync` time.
+- **The redeploy call keeps the stored env only if `Env` is left out:** `if payload.Env != nil { stack.Env = payload.Env }`, so an empty list would wipe it.
+- **Git polling starts after the first stack that deploys on creation.** If every first deploy fails, a redeploy doesn't start it; Portainer's next restart does, at the latest the 02:30 backup's (confirmed in run 3). Documented in `restore.md`, not fixed in the role (my choice).
+
+### The fix
+
+- **A rerun redeploys a failed stack only if none of its containers runs** (my choice, over always redeploying and over never doing it). Otherwise the run fails and says that the service is still up on its old version. It never deletes a stack or a volume.
+- **The wait is in `post_tasks`,** after every role and handler: a failure in the middle of the play would skip `backup` and `homelab_status` and lose pending handlers, such as `base`'s SSH restart. Up to 16 minutes, with a line for each stack.
+- **The final check prints Portainer's reason,** with every env value, password and token masked. A reason about the env file isn't printed at all: Compose can quote part of a value in it.
+- **409 (already deploying)** counts as deploying, so the run waits.
+- **A failed redeploy request** (Portainer can't clone, for example) is recorded, and the final check reports it with its HTTP status. A failed *create* request still stops the play in the middle, as before.
+- **A stack stopped by hand** gets a warning and doesn't fail the run.
+
+### Tests on WSL (22 Dec)
+
+- [`tests/portainer_stacks_report.yml`](../../tests/portainer_stacks_report.yml): the role's real report tasks against 14 made-up cases, now in CI.
+- The whole role against a fake Portainer API, 11 scenarios (not in the repo): healthy, `--check`, from zero, recovery, 409, failing again, a 500 and no answer to the redeploy request, still running, `--check` with a failed stack, and the timeout. No made-up secret appeared in any output.
+
+### Tests on the test VM (22 Dec)
+
+Checkpoint `15-before-b13` first. A throwaway playbook removed the four stacks, their images and the build cache, kept every volume, and pointed Docker Hub at 192.0.2.1 in `/etc/hosts`.
+
+**Run 1, `main`'s role: a different failure, and a loud one.** `portainer_stacks : Create each missing stack` failed with HTTP 500 for all four stacks (`ok=58 changed=1 failed=1`, 88 s; again `ok=58 changed=0 failed=1`, 34 s). The play stopped there, before `backup` and `homelab_status`. No stack was created and no image pull was tried. Portainer's stored Git error: `lookup github.com on 127.0.0.11:53: server misbehaving`. Its `resolv.conf` had `ExtServers: [host(127.0.0.1) host(::1)]`: it was using the host's own Pi-hole, which the setup had just removed.
+
+**Run 1b, `main`'s role, after `docker restart portainer`: the silent failure.** The restart changed Portainer's DNS to `ExtServers: [host(192.168.77.10)]`, and it could clone again.
+
+- First `site.yml`: green, `ok=71 changed=1 failed=0`, 43 s. About 4 minutes after it started, all four stacks had status 4 and only `portainer` was running.
+- Second `site.yml`: green, `ok=70 changed=0 failed=0`, 40 s. Still four failed stacks and nothing running.
+- `docker logs portainer` had the reason: `dial tcp 192.0.2.1:443: i/o timeout` for Pi-hole's, NPM's and WireGuard's images and for the `news` build's Debian base image.
+
+**Run 2, the fix, Docker Hub still blocked** (Portainer's `ExtServers` checked first: 192.168.77.10).
+
+- `--check --diff`: `ok=90 changed=2 failed=0`, 42 s: "Would redeploy failed stacks: dns, proxy, vpn, news", and the known false positive on Docker's GPG key.
+- The real run: `ok=103 changed=1 failed=1`, 4 m 14 s. It redeployed all four stacks, finished every role (45 s), then waited and checked for 3 m 28 s. It printed `dns: FAILED` 22 s into the wait, and at the end each stack's reason (`dial tcp 192.0.2.1:443: i/o timeout`). `backup` and `homelab_status` finished before the wait. No handler was pending, so this run doesn't prove the handler part on the VM.
+- `news` was already done when `vpn`'s wait ended: Portainer deploys one stack at a time, but not strictly in our order.
+- Neither log contained a password, the setup token, the WireGuard key or a login token (yes/no check).
+
+**`restore.md`'s redeploy steps, by hand in the UI** (done by me, about 10:45, Docker Hub unblocked, `proxy` only). The `proxy` page showed a red "Deployment error" box with the full reason, ending in `dial tcp 192.0.2.1:443: i/o timeout`, commit `f4d628a`, "Polling: 5m" and no containers. "Pull and redeploy" → "Update" worked: `npm Up 11 seconds`, `portainer Up 16 minutes`, nothing else. After "Update" and a page reload, the "Deployment error" box was gone and `npm` was listed as running, created 2026-12-22 10:46:14. Corrected in `restore.md`: the tunnel command, where the reason is, the button's names, and a warning about "Stop this stack" and "Delete this stack" in the same row.
+
+**Run 3, the recovery** (Docker Hub unblocked, `ExtServers` 192.168.77.10; `dns`, `vpn` and `news` failed, `proxy` already redeployed by hand).
+
+- **`site.yml`:** `ok=100 changed=1 failed=0`, 2 m 31 s: "Redeploying failed stacks: dns, vpn, news". Portainer marked `dns` deployed at 10:51:02, `vpn` at 10:51:05 and `news` at 10:52:50 (its image was built from nothing, 1 m 45 s).
+- **`proxy` was left alone:** same `npm` container ID and start time.
+- **Every volume was kept,** with its creation time, and the stored env of all four stacks was unchanged (salted fingerprints, yes/no only).
+- **The second run:** `ok=88 changed=0 failed=0`, 43 s.
+- **Git polling wasn't running:** 11 minutes without a change, and the Git source's `lastSync` stayed at 10:50:59, the time of the last redeploy. The interval is 5 minutes.
+
+- **After `docker restart portainer`** (11:05), `lastSync` moved to 11:10:00, the first poll. `ExtServers` stayed 192.168.77.10.
+- **All four stacks are polled:** Portainer was disconnected from the `proxy` network for 2.5 minutes, and the 11:15 poll logged "source poll: stack redeploy failed" once for each of the four stacks. No container was touched. After the reconnect: back on `proxy`, `ExtServers` 192.168.77.10, NPM got HTTP 200 from `https://portainer:9443`, and the 11:20 poll was healthy.
+- **A third run:** `ok=88 changed=0 failed=0`, 41 s.
+- **Noticed:** each time the `wireguard` container is recreated, an unnamed volume stays behind. Its image declares a volume at `/sys/fs/cgroup`; the old one (from 5 Dec) is now unused. Not caused by B13, and not cleaned up.
+
+**Run 4, failed but still running.** Docker Hub blocked again, then a redeploy of the active `dns` stack with "Re-pull image" on: the pull failed, the stack got status 4, and `pihole` and `unbound` kept running. `vpn` was stopped through Portainer, and a comment was added to the VM's `10-hardening.conf`.
+
+- **`--check --diff`** (39 s) and **the real run** (42 s, `ok=90 changed=2 failed=1`) both failed with "dns: the last deploy failed, but the service is still up on its old version (running: pihole, unbound). Not redeployed, because Portainer would stop it first." and Portainer's reason. Both printed "WARNING: vpn is stopped in Portainer (by hand). Left alone."
+- **Nothing was touched:** same container IDs and start times for `pihole`, `unbound`, `npm` and `news`; `vpn` still stopped.
+- **The pending handler ran although the play failed:** `ssh` started 2026-12-21 10:07:03 before and 2026-12-22 11:25:45 after, and the SSH file had its original checksum back, without the comment.
+- **DNS, about one query a second from WSL for each of two names:** 2 of 286 queries got no answer, both for `example.com`, 48 s apart. Pi-hole never logged them, answered the other name within a second before and after each, and logged every query for `pihole.home.arpa`. With the VM idle, the same probe lost 1 of 240, so it may be loss between WSL and the VM, but the cause is unproven. The probe's first count was wrong (it took dig's timeout message for an answer); the numbers here come from Pi-hole's own query log and the corrected probe.
+- **Recovery:** Docker Hub unblocked, `vpn` started, `dns` redeployed through the API call the UI button uses. **DNS was down for about 5 s** (Pi-hole's log: nothing between 11:26:22 and 11:26:27), with the images already on the server. Then `site.yml`: `ok=88 changed=0 failed=0`, 42 s. All four stacks active, same named volumes, same stored env, `ExtServers` 192.168.77.10.
+
+**Run 5, the timeout and the cost of a normal run.**
+
+- **Timeout:** build cache emptied, `news` redeploying, `portainer_stacks_wait_seconds=5`: failed after 52 s with "news: still deploying when the wait ended. It has not failed: look at the stack in Portainer, then run site.yml again."
+- **Rerun with the normal wait, while `news` was still building:** waited for it and passed, `ok=92 changed=0 failed=0`, 57 s.
+- **A healthy server:** `main` took 40 s and 41 s (`ok=71 changed=0`), the branch 42 s and 42 s (`ok=88 changed=0`).
+- **Afterwards:** four stacks active, six containers up, 0 failed units, no Docker Hub block, no SSH comment.
+
+**From zero** (`01-fresh-install` restored, `site.yml` from commit `19bb525` straight away, Docker Hub reachable).
+
+- **First run:** `ok=109 changed=47 failed=0`, 6 m 17 s. The package upgrade took 3 m 7 s of it. No comparison with B12's 8 m 32 s: that run had no stack wait, and the upgrade and download times vary.
+
+  | Time since the start | |
+  |---|---|
+  | 4 m 5 s | Portainer marked `dns` as deployed |
+  | 4 m 9 s | Pi-hole answered its first query from the LAN |
+  | 4 m 20 s | The roles and their handlers had finished (`backup` and `homelab_status` included); the final wait started |
+  | 4 m 21 s | The play printed `dns: deployed.` |
+  | 6 m 17 s | The play ended. The final wait took 1 m 56 s, of which 1 m 43 s was for `news` |
+
+- **Order in this run:** `dns` 11:46:15, `proxy` 11:46:38, `vpn` 11:46:40, `news` 11:48:23.
+- **DNS during the rest of the play:** 1 of 274 queries got no answer (`pihole.home.arpa`, 11:46:55). Cause unproven, as in run 4.
+- **Second run right after:** `ok=88 changed=0 failed=0`, 42 s. No container was replaced, and the stored env stayed the same.
+- **Afterwards:** four stacks active, six containers up (`news`, `pihole` and `wireguard` healthy), 0 failed units, Docker 29.10.2, `ExtServers` 192.168.77.10.
+- **Git polling starts by itself on a healthy rebuild:** with no Portainer restart and nothing changed, `lastSync` moved from 11:46:14 to 11:51:15 and 11:56:15. The restart step in `restore.md` is only for a rebuild where every stack failed at first.
+- The secret check was clean for both logs.
+
+### Open items from B13
+
+- **Low priority: Portainer can end up using the host's own Pi-hole for DNS.** While Pi-hole is down it then can't resolve `github.com`, so it can't clone the repo to bring `dns` back. Seen on the test VM only, 22 Dec. Production doesn't have it: `ExtServers: [host(192.168.77.1)]`, the gateway, read 22 Dec 10:29 after the 10:03 reboot. Cause unverified: Docker's note in the file says it used its default name servers, so the host's `/etc/resolv.conf` probably had none when Portainer started.
+  - **Not reproduced by one reboot of the test VM** (22 Dec 12:08, freshly built from zero): `ExtServers` was 192.168.77.10 in `portainer`, `npm` and `news` before and after, and the host's `/etc/resolv.conf` listed 192.168.77.10. Afterwards: four stacks active, six containers up, 0 failed units. The cause stays unverified, and the item stays open.
+  - **To check a server (read-only):** `docker cp <name>:/etc/resolv.conf - | tar -xO | grep ExtServers`.

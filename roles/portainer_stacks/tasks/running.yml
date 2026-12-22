@@ -1,0 +1,23 @@
+---
+# Which containers of the failed stacks are running (B13)? Runs only for failed stacks.
+# In:  portainer_stacks_failed_names, a list of stack names
+# Out: portainer_stacks_running, {stack name: [container names]}
+- name: List the running containers of each failed stack
+  community.docker.docker_host_info:
+    containers: true   # running ones only (containers_all is off), without their env
+    containers_filters:
+      label: "com.docker.compose.project={{ portainer_stacks_name }}"
+  loop: "{{ portainer_stacks_failed_names }}"
+  loop_control:
+    loop_var: portainer_stacks_name
+  register: portainer_stacks_containers
+
+- name: Save the running containers of each failed stack
+  ansible.builtin.set_fact:
+    portainer_stacks_running: >-
+      {%- set found = {} -%}
+      {%- for result in portainer_stacks_containers.results | default([]) -%}
+      {%-   set _ = found.update({result.portainer_stacks_name:
+                result.containers | map(attribute='Names') | flatten | map('regex_replace', '^/', '') | sort | list}) -%}
+      {%- endfor -%}
+      {{ found }}

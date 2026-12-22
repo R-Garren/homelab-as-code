@@ -1,6 +1,6 @@
 # Week 13: finish Pocket News, then the server cleanup
 
-**Date:** 19 Dec 2026 · **Status:** in progress. A4 done: the WireGuard revoke fix (PR #13) is tested on the test VM and on production since 19 Dec. A5 and A6 (the Portainer socket gap and `portainer_stacks` in `--check`) are fixed (PR #15), tested on the test VM, and on production since 19 Dec. B1 (docs catch-up) merged (PR #16). B9 adds CI for the news code and the stacks (PR #17), no server change. B10 adds tests in `tests/` that CI runs, no server change. A7 (Pocket News small items, PR #19) is tested on the test VM, and on production since 20 Dec 08:50; its first morning build on 21 Dec passed. A8 releases `v2.3.0` and tags `week-13` (PR #20). B3 (apt `lock_timeout`) is tested on the test VM, including two runs from zero, and on production since 21 Dec. C1 (Pocket News: Financial and Technology refocused, Science removed) is tested on the test VM, and on production since 21 Dec (PR #22). C2 (Pocket News: summaries and links on Today's Reading, section pages as full-page divider pictures) is tested on the test VM, and on production since 21 Dec (PR #23); the first real issue with C1 and C2, 22 Dec, built with 28 articles and no failed feed. B12 (retries for the image pulls and Docker's GPG key) is tested on the test VM, including a run from zero, and on production since 22 Dec (PR #24). B13 (`site.yml` waits for the stacks and fails if one didn't deploy) is tested on the test VM, including a run from zero; not yet on production
+**Date:** 19 Dec 2026 · **Status:** in progress. A4 done: the WireGuard revoke fix (PR #13) is tested on the test VM and on production since 19 Dec. A5 and A6 (the Portainer socket gap and `portainer_stacks` in `--check`) are fixed (PR #15), tested on the test VM, and on production since 19 Dec. B1 (docs catch-up) merged (PR #16). B9 adds CI for the news code and the stacks (PR #17), no server change. B10 adds tests in `tests/` that CI runs, no server change. A7 (Pocket News small items, PR #19) is tested on the test VM, and on production since 20 Dec 08:50; its first morning build on 21 Dec passed. A8 releases `v2.3.0` and tags `week-13` (PR #20). B3 (apt `lock_timeout`) is tested on the test VM, including two runs from zero, and on production since 21 Dec. C1 (Pocket News: Financial and Technology refocused, Science removed) is tested on the test VM, and on production since 21 Dec (PR #22). C2 (Pocket News: summaries and links on Today's Reading, section pages as full-page divider pictures) is tested on the test VM, and on production since 21 Dec (PR #23); the first real issue with C1 and C2, 22 Dec, built with 28 articles and no failed feed. B12 (retries for the image pulls and Docker's GPG key) is tested on the test VM, including a run from zero, and on production since 22 Dec (PR #24). B13 (`site.yml` waits for the stacks and fails if one didn't deploy) is tested on the test VM, including a run from zero, and on production since 22 Dec (PR #25). B2 records Pi-hole's lists and allowed domains, and that Wazuh is dropped (docs only)
 
 Part A finishes Pocket News (Week 12's open items); part B is the rest of the server cleanup, one change per day, test VM first. Pocket News' own Week 13 items so far (issue No. 3, the date-first title, the X4 on CrossInk 2.0.0) are recorded in the [Week 12 build log](week-12.md).
 
@@ -707,8 +707,28 @@ Checkpoint `15-before-b13` first. A throwaway playbook removed the four stacks, 
 - **Git polling starts by itself on a healthy rebuild:** with no Portainer restart and nothing changed, `lastSync` moved from 11:46:14 to 11:51:15 and 11:56:15. The restart step in `restore.md` is only for a rebuild where every stack failed at first.
 - The secret check was clean for both logs.
 
+### B13 on production (22 Dec, about 12:15)
+
+PR #25 merged 22 Dec (`fefe7bb`). Run by me; results as I reported them.
+
+- **After the merge,** `news` restarted (started 12:13:36).
+- **Dry run:** `ok=89 changed=1 failed=0`: the known false positive on Docker's GPG key.
+- **The real run:** `ok=89 changed=0 failed=0`, 1 m 10 s. All four stacks were healthy, so there was nothing to wait for or redeploy.
+- **Checks before and after were identical:** no container restarted, Docker 29.10.2, 0 failed units, no reboot needed, `ExtServers` 192.168.77.1 in `portainer`, `npm` and `news`.
+
 ### Open items from B13
 
 - **Low priority: Portainer can end up using the host's own Pi-hole for DNS.** While Pi-hole is down it then can't resolve `github.com`, so it can't clone the repo to bring `dns` back. Seen on the test VM only, 22 Dec. Production doesn't have it: `ExtServers: [host(192.168.77.1)]`, the gateway, read 22 Dec 10:29 after the 10:03 reboot. Cause unverified: Docker's note in the file says it used its default name servers, so the host's `/etc/resolv.conf` probably had none when Portainer started.
   - **Not reproduced by one reboot of the test VM** (22 Dec 12:08, freshly built from zero): `ExtServers` was 192.168.77.10 in `portainer`, `npm` and `news` before and after, and the host's `/etc/resolv.conf` listed 192.168.77.10. Afterwards: four stacks active, six containers up, 0 failed units. The cause stays unverified, and the item stays open.
   - **To check a server (read-only):** `docker cp <name>:/etc/resolv.conf - | tar -xO | grep ExtServers`.
+
+## B2: Pi-hole's lists written down, Wazuh dropped
+
+Branch `docs-b2-pihole-lists`, 22 Dec. Docs only: no server or VM change.
+
+- **New page, [`pihole-lists.md`](../runbooks/pihole-lists.md):** the blocklists and allowed domains, read by me from production on 22 Dec at 12:19, the trade-off, the read-only command I used, and how to put them back by hand (untested).
+- **The change it records:** Hagezi Pro++ off and Pro back on, because of Paramount+, around 13–14 Dec. The exact date is unverified.
+- **Checked on 22 Dec, from WSL:** all seven list addresses download (HTTP 200), and each of the seven allowed entries is on at least one of the six enabled lists.
+- **Found in Pi-hole's docs:** an allowed domain overrides every blocklist, Hagezi Tif (malware and phishing) included. It's in the [security baseline](../security-baseline.md#decisions-and-accepted-risks) as an accepted risk.
+- **Not chosen:** applying the lists with Ansible through Pi-hole's API. It would keep Git and the server in step, but it's a server change that needs the admin password; a separate item, if ever.
+- **Wazuh is dropped, not paused** (decided 20 Dec): the lab's hardware can't carry its overhead. The security baseline said "paused until after v2.x". The mentions of v1's Wazuh in the network docs and the Week 10 log stay, as history.

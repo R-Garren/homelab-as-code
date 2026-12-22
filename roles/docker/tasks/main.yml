@@ -30,6 +30,10 @@
     owner: root
     group: root
     mode: '0644'
+  register: docker_gpg_key
+  until: docker_gpg_key is succeeded
+  retries: 3
+  delay: 10
 
 - name: Add Docker's apt repository
   ansible.builtin.deb822_repository:

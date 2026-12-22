@@ -103,6 +103,7 @@ portainer_stacks_list:
 - **`validate_certs: false`** on every call: Portainer's own certificate is self-signed, and the traffic never leaves the server (it runs over the `proxy` bridge). Behind NPM, the browser gets the private CA's certificate.
 - **The 5-minute window.** If a run fails after Portainer's first start and before `admin/init`, Portainer disables admin creation after 5 minutes until it restarts. Re-running the playbook alone doesn't help, because the container is already running: run `docker restart portainer` on the server, then re-run.
 - **Stacks deploy in the background.** The create call returns as soon as Portainer has cloned the repo; pulling images and starting containers takes another minute or two. Check `docker ps` after that, not right after the run.
+- **A failed deployment doesn't fail the run.** If an image pull fails in the background, Portainer marks the stack as an error, but the playbook has already finished green, and running it again skips the stack because its name exists (read in Portainer 2.45.4's source, not tested). Redeploy it in Portainer: [restore.md](../../docs/runbooks/restore.md#part-2-restore-everything-after-a-rebuild-from-zero), Part 2 step 1.
 - **Debugging without the role:** the same calls work by hand with `curl` and `jq`. The Week 8 build log has the exploration, including the status codes for each call.
 - Nginx Proxy Manager's proxy hosts are still created by hand ([ADR 0005](../../docs/adr/0005-private-ca.md)). NPM has an API too.
 

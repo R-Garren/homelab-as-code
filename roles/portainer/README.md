@@ -22,7 +22,8 @@ All tasks are in `tasks/main.yml`, in this order:
 | Compare the two sockets | Sets `portainer_socket_stale` when the device or the inode differs. |
 | Restart Portainer: its Docker socket is stale | Only when they differ, and not in `--check`. Restarts the container (no recreate); the data volume, the stacks and their containers aren't touched. `no_log`, like the other container tasks. |
 | Report that --check would restart Portainer | In `--check` only, when they differ: reports `changed` instead of restarting. |
-| Run the Portainer container | Pulls `portainer_image` if it's missing and runs it as `portainer_container_name` on the `portainer_network` network. Publishes **no** ports, mounts the Docker socket and the data volume at `/data`, and sets the restart policy. Starts Portainer with `-H portainer_docker_endpoint` and sets `PORTAINER_SETUP_TOKEN` to `portainer_setup_token`. If any of these settings change, the module recreates the container; the data volume is kept. `no_log`, because the module's output includes the environment. |
+| Pull the Portainer image | Pulls `portainer_image` if it's missing. Up to 4 attempts, 10 s apart. A separate task without `no_log`, so a failed pull shows its error; it never gets the setup token. |
+| Run the Portainer container | Runs `portainer_image` as `portainer_container_name` on the `portainer_network` network. Publishes **no** ports, mounts the Docker socket and the data volume at `/data`, and sets the restart policy. Starts Portainer with `-H portainer_docker_endpoint` and sets `PORTAINER_SETUP_TOKEN` to `portainer_setup_token`. If any of these settings change, the module recreates the container; the data volume is kept. `no_log`, because the module's output includes the environment. |
 
 The role has no handlers: `community.docker.docker_container` recreates the container itself when its configuration changes.
 

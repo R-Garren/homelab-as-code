@@ -7,11 +7,16 @@
     group: root
     mode: "0700"
 
-# Pulled now, so the 02:30 run doesn't depend on Docker Hub being reachable
+# Pulled now, so the 02:30 run doesn't depend on Docker Hub being reachable.
+# Only pulls when the image is missing; retries ride out a short Docker Hub timeout.
 - name: Pull the backup helper image
   community.docker.docker_image:
     name: "{{ backup_helper_image }}"
     source: pull
+  register: backup_helper_image_pull
+  until: backup_helper_image_pull is succeeded
+  retries: 3
+  delay: 10
 
 - name: Install the backup script
   ansible.builtin.template:

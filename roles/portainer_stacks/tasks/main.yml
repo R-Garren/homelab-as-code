@@ -172,6 +172,75 @@
   ansible.builtin.set_fact:
     portainer_stacks_existing_names: "{{ portainer_stacks_existing.json | default([], true) | map(attribute='Name') | list }}"
 
+# A stack whose first deploy failed keeps its name, so it isn't "missing" (B13). Redeploy it,
+# but only when none of its containers runs: Portainer runs "compose down" before it redeploys
+# a failed stack, which would stop a service that's still up on its old version. Volumes are
+# kept. wait.yml reports the ones that aren't redeployed.
+- name: Save which stacks failed earlier
+  ansible.builtin.set_fact:
+    portainer_stacks_failed_names: >-
+      {{ portainer_stacks_existing.json | default([], true) | selectattr('Status', 'equalto', 4) | map(attribute='Name')
+         | select('in', portainer_stacks_list | map(attribute='name') | list) | list }}
+  no_log: true
+
+- name: Look up what the failed stacks still run
+  ansible.builtin.include_tasks: running.yml
+
+- name: Save which stacks to redeploy
+  ansible.builtin.set_fact:
+    portainer_stacks_redeploy: >-
+      {%- set redeploy = [] -%}
+      {%- for stack in portainer_stacks_existing.json | default([], true)
+            if stack.Name in portainer_stacks_failed_names and portainer_stacks_running[stack.Name] | length == 0 -%}
+      {%-   set _ = redeploy.append({'name': stack.Name, 'id': stack.Id}) -%}
+      {%- endfor -%}
+      {{ redeploy }}
+  no_log: true
+
+# No Env key in the body, on purpose: Portainer then keeps the env it has stored, while an
+# empty list would wipe it. 409 means it's already deploying (a Git poll got there first),
+# so wait.yml waits for it. Any other answer, or none, doesn't stop the play here: that
+# would skip the roles after this one and lose pending handlers. The stack keeps its failed
+# status, and the check at the end of the play fails with the HTTP status.
+- name: Redeploy each failed stack that isn't running
+  ansible.builtin.uri:
+    url: "{{ portainer_stacks_api }}/stacks/{{ item.id }}/git/redeploy?endpointId={{ portainer_stacks_endpoint_id }}"
+    method: PUT
+    validate_certs: false
+    headers: "{{ portainer_stacks_headers }}"
+    body_format: json
+    body:
+      RepullImageAndRedeploy: false
+    status_code: [200, 409]
+    timeout: 60   # Portainer clones the repo before it answers
+  loop: "{{ portainer_stacks_redeploy }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: portainer_stacks_redeployed
+  changed_when: portainer_stacks_redeployed.status | default(-1) == 200
+  failed_when: false
+  no_log: true   # the answer includes the stack's env
+
+- name: Save the redeploy requests that failed
+  ansible.builtin.set_fact:
+    portainer_stacks_request_errors: >-
+      {%- set errors = {} -%}
+      {%- for result in portainer_stacks_redeployed.results | default([])
+            if result is not skipped and result.status | default(-1) not in [200, 409] -%}
+      {%-   set answer = result.json | default({}, true) -%}
+      {%-   set _ = errors.update({result.item.name: {
+                'status': result.status | default(-1),
+                'reason': answer.details | default(answer.message | default(result.msg | default('', true), true), true)}}) -%}
+      {%- endfor -%}
+      {{ errors }}
+  no_log: true
+
+- name: Report which stacks are redeployed
+  ansible.builtin.debug:
+    msg: "{{ 'Would redeploy' if ansible_check_mode else 'Redeploying' }} failed stacks: {{ portainer_stacks_redeploy | map(attribute='name') | join(', ') }}"
+  changed_when: ansible_check_mode   # in a real run, the redeploy task above reports the change
+  when: portainer_stacks_redeploy | length > 0
+
 - name: Create each missing stack
   ansible.builtin.uri:
     url: "{{ portainer_stacks_api }}/stacks/create/standalone/repository?endpointId={{ portainer_stacks_endpoint_id }}"
@@ -198,3 +267,10 @@
   when:
     - ansible_check_mode
     - portainer_stacks_list | map(attribute='name') | reject('in', portainer_stacks_existing_names) | list | length > 0
+
+- name: Save which stacks this run started
+  ansible.builtin.set_fact:
+    portainer_stacks_started: >-
+      {{ [] if ansible_check_mode else
+         (portainer_stacks_list | map(attribute='name') | reject('in', portainer_stacks_existing_names) | list)
+         + (portainer_stacks_redeploy | map(attribute='name') | reject('in', portainer_stacks_request_errors) | list) }}

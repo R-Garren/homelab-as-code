@@ -1,0 +1,21 @@
+---
+# One case of tests/portainer_stacks_report.yml: the role's real report tasks, then the check.
+- name: Run the role's report tasks
+  ansible.builtin.import_tasks: ../../roles/portainer_stacks/tasks/report.yml
+  vars:
+    portainer_stacks_final: "{{ portainer_stacks_case.stacks }}"
+    portainer_stacks_running: "{{ portainer_stacks_case.running | default({}) }}"
+    portainer_stacks_request_errors: "{{ portainer_stacks_case.request_errors | default({}) }}"
+
+- name: Check the report
+  ansible.builtin.assert:
+    that:
+      - portainer_stacks_failures | length == portainer_stacks_case.failures
+      - portainer_stacks_warnings | length == portainer_stacks_case.warnings | default(0)
+      - portainer_stacks_case.expect | default([]) | reject('in', portainer_stacks_text) | list | length == 0
+      - portainer_stacks_case.never | default([]) | select('in', portainer_stacks_text) | list | length == 0
+      - "'' not in portainer_stacks_masked"
+    fail_msg: "{{ portainer_stacks_case.name }}: got {{ portainer_stacks_text }}"
+    success_msg: "{{ portainer_stacks_case.name }}: OK"
+  vars:
+    portainer_stacks_text: "{{ (portainer_stacks_failures + portainer_stacks_warnings) | join('\n') }}"

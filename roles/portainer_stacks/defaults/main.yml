@@ -17,3 +17,9 @@ portainer_stacks_git_ref: refs/heads/main
 
 # Stacks to create. Each item: name, compose_file, env
 portainer_stacks_list: []
+
+# How long wait.yml waits for the stacks, in all. Portainer itself gives up on a deploy after
+# 15 minutes, so its own error normally comes first.
+portainer_stacks_wait_seconds: 960
+# Seconds between two checks
+portainer_stacks_wait_delay: 5

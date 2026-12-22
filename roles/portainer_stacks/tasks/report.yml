@@ -1,0 +1,85 @@
+---
+# What to say about each stack in portainer_stacks_list (B13). No API call and no change,
+# so tests/portainer_stacks_report.yml runs this file on made-up stacks.
+# In:  portainer_stacks_final (the stacks from Portainer's API), portainer_stacks_running,
+#      portainer_stacks_request_errors ({stack name: {status, reason}}, failed redeploy requests)
+# Out: portainer_stacks_failures, portainer_stacks_warnings (lists of text, safe to print)
+
+# Everything that must never be printed. Longest first, so a value inside a longer one
+# can't break the longer one up. Empty values are left out: replacing "" would put the
+# mask between every character.
+- name: Collect the values to mask
+  ansible.builtin.set_fact:
+    portainer_stacks_masked: >-
+      {%- set values =
+            (portainer_stacks_final | map(attribute='Env', default=[]) | map('default', [], true) | flatten
+             | map(attribute='value', default='') | list)
+            + (portainer_stacks_list | map(attribute='env', default=[]) | flatten
+               | map(attribute='value', default='') | list)
+            + [portainer_stacks_admin_password, portainer_stacks_setup_token,
+               (portainer_stacks_headers | default({})).Authorization | default('') | regex_replace('^Bearer ', '')] -%}
+      {%- set sized = [] -%}
+      {%- for value in values | map('string') | map('trim') | reject('equalto', '') | unique -%}
+      {%-   set _ = sized.append([value | length, value]) -%}
+      {%- endfor -%}
+      {{ sized | sort(reverse=true) | map('last') | list }}
+  no_log: true
+
+# Status: 1 active, 2 stopped by hand, 3 deploying, 4 failed (Portainer 2.45.4, api/portainer.go).
+# Compose quotes the line when it can't read the stack's env file, and a quoted part of a
+# password wouldn't match the mask, so those errors aren't printed at all.
+- name: Work out what to report
+  ansible.builtin.set_fact:
+    portainer_stacks_failures: "{{ portainer_stacks_report.failures }}"
+    portainer_stacks_warnings: "{{ portainer_stacks_report.warnings }}"
+  vars:
+    portainer_stacks_report: >-
+      {%- set failures = [] -%}
+      {%- set warnings = [] -%}
+      {%- set managed = portainer_stacks_list | map(attribute='name') | list -%}
+      {%- for stack in portainer_stacks_final if stack.Name in managed -%}
+      {%-   set status = stack.Status | default(0) | int -%}
+      {%-   set running = portainer_stacks_running[stack.Name] | default([]) -%}
+      {%-   if status == 2 -%}
+      {%-     set _ = warnings.append('WARNING: ' ~ stack.Name ~ ' is stopped in Portainer (by hand). Left alone.') -%}
+      {%-   elif status == 3 -%}
+      {%-     set _ = failures.append(stack.Name ~ ': still deploying when the wait ended. It has not failed: '
+                ~ 'look at the stack in Portainer, then run site.yml again.') -%}
+      {%-   elif status == 4 and not (ansible_check_mode and running | length == 0) -%}
+      {%-     set request = portainer_stacks_request_errors[stack.Name] | default({}) -%}
+      {%-     set stored = (stack.DeploymentStatus | default([], true) | last | default({})).Message | default('', true) -%}
+      {%-     set shown = namespace(texts=[]) -%}
+      {%-     for text in [request.reason | default('', true) | string, stored] -%}
+      {%-       if text is search('(?i)stack\.env|env.?file|variable name|unterminated|key cannot contain') -%}
+      {%-         set shown.texts = shown.texts
+                    + ['(not shown: it is about the env file and could quote a secret, open the stack in Portainer)'] -%}
+      {%-       else -%}
+      {%-         set clean = namespace(value=text) -%}
+      {%-         for secret in portainer_stacks_masked -%}
+      {%-           set clean.value = clean.value | replace(secret, '***') -%}
+      {%-         endfor -%}
+      {%-         set shown.texts = shown.texts + [clean.value[:1000]] -%}
+      {%-       endif -%}
+      {%-     endfor -%}
+      {%-     set old_reason = shown.texts[1] | default('no reason', true) -%}
+      {%-     if request -%}
+      {%-       set http = 'HTTP ' ~ request.status if request.status | int > 0 else 'no HTTP answer' -%}
+      {%-       set reason = 'The redeploy request itself failed (' ~ http ~ '): ' ~ shown.texts[0] | default('no reason given', true)
+                  ~ '. The reason Portainer has stored is from the earlier deploy: ' ~ old_reason -%}
+      {%-     else -%}
+      {%-       set reason = 'Portainer says: ' ~ old_reason -%}
+      {%-     endif -%}
+      {%-     if running | length > 0 -%}
+      {%-       set _ = failures.append(stack.Name ~ ': the last deploy failed, but the service is still up on its old version '
+                  ~ '(running: ' ~ running | join(', ') ~ '). Not redeployed, because Portainer would stop it first. '
+                  ~ 'See docs/runbooks/restore.md. ' ~ reason) -%}
+      {%-     else -%}
+      {%-       set _ = failures.append(stack.Name ~ ': the deploy failed and nothing is running. '
+                  ~ 'Fix the cause and run site.yml again, which redeploys it. ' ~ reason) -%}
+      {%-     endif -%}
+      {%-   elif status not in [1, 4] -%}
+      {%-     set _ = failures.append(stack.Name ~ ': unknown status ' ~ status ~ '. Did Portainer\'s API change?') -%}
+      {%-   endif -%}
+      {%- endfor -%}
+      {{ {'failures': failures, 'warnings': warnings} }}
+  no_log: true

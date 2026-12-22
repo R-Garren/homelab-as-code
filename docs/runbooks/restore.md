@@ -115,9 +115,11 @@ Used in the disaster-recovery drill and in a real disaster. Start a timer at ste
 
    Portainer's image, the backup's `alpine` image and Docker's GPG key are each tried up to 4 times, 10 s apart. If one still fails, the playbook stops with the error: fix it and run `site.yml` again.
 
-   Wait until `docker ps` shows all six containers running: `portainer`, `pihole`, `unbound`, `npm`, `wireguard` and `news`. The stacks deploy in the background for a minute or two after the playbook ends; `news` can take longer, because Portainer builds its image on the server. Don't wait for `news` or `wireguard` before step 2: DNS needs neither. The volumes exist now, but hold fresh, empty data.
+   When it's done, `docker ps` shows six containers: `portainer`, `pihole`, `unbound`, `npm`, `wireguard` and `news`. At the end, the playbook waits for the stacks and prints a line for each one (`dns: deployed.`). It can take a few minutes: Portainer deploys one stack at a time, in no fixed order, and builds `news`'s image on the server. **Don't wait for the rest before step 2:** as soon as `pihole` is up, continue in a second terminal. Only `portainer_data` has to wait until the playbook has ended. The volumes exist now, but hold fresh, empty data.
 
-   **If one is missing after a few minutes,** its stack probably failed to deploy, for example on a Docker Hub timeout. `site.yml` stays green when that happens, and running it again doesn't help: it skips a stack whose name already exists.
+   **If a stack didn't deploy,** for example on a Docker Hub timeout, the playbook fails at the end and prints Portainer's reason for each stack. Everything else is set up by then.
+   - **"nothing is running":** fix the cause and run `site.yml` again. It redeploys the failed stacks and leaves the others alone.
+   - **"the service is still up on its old version":** `site.yml` doesn't redeploy it, because Portainer stops a failed stack's containers before it redeploys. If the failure came from a new commit, Portainer tries again within 5 minutes, as long as its Git polling runs. To redeploy by hand (below), first make sure the cause is fixed: if the new deploy fails too, the service stays down. For `dns`, that's the whole LAN's DNS: about 5 seconds when it works and the images are already on the server (test VM, 22 Dec 2026), longer if they have to be pulled.
 
    | Missing | Stack |
    | --- | --- |
@@ -126,10 +128,34 @@ Used in the disaster-recovery drill and in a real disaster. Start a timer at ste
    | `wireguard` | `vpn` |
    | `news` | `news` |
 
-   1. Read the reason: `ssh "$HOST" "docker logs --since 30m portainer 2>&1 | tail -50"` (with `HOST` set as in step 2).
-   2. Open Portainer. On a rebuilt server `https://portainer.home.arpa` doesn't work yet, so use the SSH tunnel from the [portainer role's README](../../roles/portainer/README.md#notes) and log in as `admin`.
-   3. **Stacks** → the stack → redeploy it from Git, then check `docker ps` again.
-   4. If `portainer` itself is missing, the playbook failed: read its error and run `site.yml` again.
+   To redeploy one stack by hand in Portainer (tested on the test VM, 22 Dec 2026):
+
+   1. On a rebuilt server `https://portainer.home.arpa` doesn't work yet. Open a tunnel and leave it running:
+      ```bash
+      IP=$(ssh "$HOST" "docker inspect -f '{{.NetworkSettings.Networks.proxy.IPAddress}}' portainer")
+      ssh -N -L 9443:$IP:9443 "$HOST"
+      ```
+      Open `https://localhost:9443`, accept the warning about the self-signed certificate, and log in as `admin`.
+   2. Open the environment (`primary` on a rebuilt server) → **Stacks** → the stack. The red **Deployment error** box at the top shows the reason. `docker logs --since 30m portainer` on the server has it too.
+   3. Click **Pull and redeploy**, leave "Re-pull image and redeploy" off, then click **Update**.
+
+      **Warning: "Stop this stack" and "Delete this stack" are in the same row as "Pull and redeploy". Don't click them.**
+   4. Check `docker ps` on the server.
+
+   **If every stack failed at first, restart Portainer once all six containers are up:**
+   ```bash
+   ssh "$HOST" docker restart portainer
+   ```
+   Until then Portainer doesn't poll Git, so a merge to `main` doesn't reach the server. The nightly backup's restart at 02:30 fixes it too. The stack's page shows "Polling: 5m" either way: that's only the setting (tested on the test VM, 22 Dec 2026).
+
+   If `portainer` itself is missing, the playbook failed earlier: read its error and run `site.yml` again.
+
+   **If Portainer can't resolve `github.com` while Pi-hole is down** (`lookup github.com on 127.0.0.11:53: server misbehaving`; `site.yml` fails at "Create each missing stack" with HTTP 500, or reports that a redeploy request failed), Portainer is using the server's own Pi-hole for DNS. Restart it, then run `site.yml` again:
+   ```bash
+   ssh "$HOST" 'docker cp portainer:/etc/resolv.conf - | tar -xO | grep ExtServers'   # host(127.0.0.1) means yes
+   ssh "$HOST" docker restart portainer
+   ```
+   Seen on the test VM on 22 Dec 2026; the restart fixed it.
 2. **Copy all four archives** from one run to the server:
    ```bash
    HOST=test-homelab

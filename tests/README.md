@@ -12,6 +12,7 @@ Small tests for the code the server runs unattended. CI runs all of them on ever
 | [`test_build_front_page.py`](test_build_front_page.py) | Today's Reading and the section pages (C2): `summary_text` (a summary that fits, whole sentences, "U.N." and "Jan. 3", a word cut with "…", the limit kept); `summary_page` (every summary, none without one); a small Calibre-shaped EPUB through the real `postprocess_epub`: every headline links to its article, hrefs within CrossInk's 95 bytes, section pages become dividers with their chapter entries, a one-article section, a trimmed article, an article lost on the last pass, an empty section; `verify_layout` clean on the result, and warning on a dead link, two entries with one target, a missing link, a long href, a section page with its list, text on a divider, a small divider picture, a missing `.pn-divider` rule, a chapter entry that lost its article; `make_divider_page` (480×800 baseline grayscale, gray art and a white band, every section name at 48 px, a long name made smaller, no art, a missing or unreadable art file) and `check` on `divider_art` (a missing file, paths outside the art folder) | news code and stacks |
 | [`test_clean_url.py`](test_clean_url.py) | `build.clean_url`: tracking parameters and fragments removed | news code and stacks |
 | [`wireguard_compare.yml`](wireguard_compare.yml) | `wireguard_host`'s real "Compare the live peers with the inventory" task ([`compare_peers.yml`](../roles/wireguard_host/tasks/compare_peers.yml)) against 11 cases | ansible-lint |
+| [`portainer_stacks_report.yml`](portainer_stacks_report.yml) | `portainer_stacks`' real report tasks ([`report.yml`](../roles/portainer_stacks/tasks/report.yml)) against 14 cases of made-up stacks: which ones fail the run, a redeploy request that failed, and that no env value, password or token is printed | ansible-lint |
 
 The Python tests use the standard library's `unittest` and the news image's own Debian packages: PyYAML, and for the cover and front-page tests Pillow and lxml (`python3-pil`, `python3-lxml`). In CI they run in the news image's own Debian base, with those packages. Without Pillow or lxml, the cover and front-page EPUB tests are skipped (in WSL, for example); CI sets `PN_TESTS_REQUIRE_IMAGING=1`, so there they fail instead.
 
@@ -28,6 +29,7 @@ From the repo's root:
 ```bash
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -v
 ansible-playbook -i localhost, tests/wireguard_compare.yml
+ansible-playbook -i localhost, tests/portainer_stacks_report.yml
 ```
 
 `PYTHONDONTWRITEBYTECODE=1` keeps `__pycache__` folders out of the repo (they're ignored by Git anyway). `-i localhost,` keeps the playbook off the test inventory: it runs on your own machine with `connection: local`.

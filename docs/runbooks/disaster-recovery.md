@@ -108,6 +108,10 @@ The drill proved recovery works while the desktop (the control node) is fine. Th
 - **Back up `~/.homelab-pki/`** the same way, encrypted, so losing the desktop doesn't mean a new CA.
 - **Time a restore on production.** The cutover measured the install (19 m 06 s) and a migration from v1 (24 m 13 s), not a restore from production's own backups. Restoring one volume in place ([restore.md](restore.md) Part 1) in a quiet hour would time the step that dominates a recovery without rebuilding the server.
 
+## The wait for the stacks (B13, 22 Dec 2026)
+
+`site.yml` now ends by waiting for every stack, so it finishes later than in the drill above, mostly because of `news`'s image build. The RTO doesn't depend on that wait: start the Pi-hole restore in a second terminal as soon as `pihole` is up ([restore.md](restore.md), Part 2).
+
 ## Running the drill again
 
 1. Make a change that exists only in data (a Pi-hole list, an NPM proxy host), then run a backup (`sudo systemctl start homelab-backup.service` on the server) and `ansible-playbook playbooks/backup-pull.yml`.
@@ -117,5 +121,5 @@ The drill proved recovery works while the desktop (the control node) is fine. Th
    mark() { echo "$(date +%T) $*" | tee -a ~/dr-drill-$(date +%F).log; }
    mark "START: server lost"
    ```
-4. Follow [restore.md](restore.md), Part 2, with a `mark` after `site.yml`, after the Pi-hole restore (RTO stop) and after the last check.
+4. Follow [restore.md](restore.md), Part 2, with a `mark` when `pihole` is up, when `site.yml` ends, after the Pi-hole restore (RTO stop) and after the last check.
 5. Add the results to this file.

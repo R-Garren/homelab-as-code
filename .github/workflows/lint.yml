@@ -51,6 +51,11 @@ jobs:
       - name: Test the WireGuard peer comparison
         run: ansible-playbook -i localhost, tests/wireguard_compare.yml
 
+      # portainer_stacks' real report tasks against made-up stacks (B13): which ones
+      # fail the run, and that no env value or token is printed.
+      - name: Test the stack report
+        run: ansible-playbook -i localhost, tests/portainer_stacks_report.yml
+
   # A push to main reaches the server within 5 minutes (Portainer's Git poll),
   # so a broken paper.yaml or news script would stop the next morning's paper.
   # Nothing here needs a secret, and nothing comes from PyPI.

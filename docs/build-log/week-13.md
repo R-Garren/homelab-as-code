@@ -1,6 +1,6 @@
 # Week 13: finish Pocket News, then the server cleanup
 
-**Date:** 19 Dec 2026 · **Status:** in progress. A4 done: the WireGuard revoke fix (PR #13) is tested on the test VM and on production since 19 Dec. A5 and A6 (the Portainer socket gap and `portainer_stacks` in `--check`) are fixed (PR #15), tested on the test VM, and on production since 19 Dec. B1 (docs catch-up) merged (PR #16). B9 adds CI for the news code and the stacks (PR #17), no server change. B10 adds tests in `tests/` that CI runs, no server change. A7 (Pocket News small items, PR #19) is tested on the test VM, and on production since 20 Dec 08:50; its first morning build on 21 Dec passed. A8 releases `v2.3.0` and tags `week-13` (PR #20). B3 (apt `lock_timeout`) is tested on the test VM, including two runs from zero, and on production since 21 Dec. C1 (Pocket News: Financial and Technology refocused, Science removed) is tested on the test VM, and on production since 21 Dec (PR #22). C2 (Pocket News: summaries and links on Today's Reading, section pages as full-page divider pictures) is tested on the test VM, and on production since 21 Dec (PR #23); the first real issue with C1 and C2, 22 Dec, built with 28 articles and no failed feed. B12 (retries for the image pulls and Docker's GPG key) is tested on the test VM, including a run from zero, and on production since 22 Dec (PR #24). B13 (`site.yml` waits for the stacks and fails if one didn't deploy) is tested on the test VM, except a run from zero; not yet on production
+**Date:** 19 Dec 2026 · **Status:** in progress. A4 done: the WireGuard revoke fix (PR #13) is tested on the test VM and on production since 19 Dec. A5 and A6 (the Portainer socket gap and `portainer_stacks` in `--check`) are fixed (PR #15), tested on the test VM, and on production since 19 Dec. B1 (docs catch-up) merged (PR #16). B9 adds CI for the news code and the stacks (PR #17), no server change. B10 adds tests in `tests/` that CI runs, no server change. A7 (Pocket News small items, PR #19) is tested on the test VM, and on production since 20 Dec 08:50; its first morning build on 21 Dec passed. A8 releases `v2.3.0` and tags `week-13` (PR #20). B3 (apt `lock_timeout`) is tested on the test VM, including two runs from zero, and on production since 21 Dec. C1 (Pocket News: Financial and Technology refocused, Science removed) is tested on the test VM, and on production since 21 Dec (PR #22). C2 (Pocket News: summaries and links on Today's Reading, section pages as full-page divider pictures) is tested on the test VM, and on production since 21 Dec (PR #23); the first real issue with C1 and C2, 22 Dec, built with 28 articles and no failed feed. B12 (retries for the image pulls and Docker's GPG key) is tested on the test VM, including a run from zero, and on production since 22 Dec (PR #24). B13 (`site.yml` waits for the stacks and fails if one didn't deploy) is tested on the test VM, including a run from zero; not yet on production
 
 Part A finishes Pocket News (Week 12's open items); part B is the rest of the server cleanup, one change per day, test VM first. Pocket News' own Week 13 items so far (issue No. 3, the date-first title, the X4 on CrossInk 2.0.0) are recorded in the [Week 12 build log](week-12.md).
 
@@ -688,9 +688,27 @@ Checkpoint `15-before-b13` first. A throwaway playbook removed the four stacks, 
 - **A healthy server:** `main` took 40 s and 41 s (`ok=71 changed=0`), the branch 42 s and 42 s (`ok=88 changed=0`).
 - **Afterwards:** four stacks active, six containers up, 0 failed units, no Docker Hub block, no SSH comment.
 
-**From zero:** not run yet.
+**From zero** (`01-fresh-install` restored, `site.yml` from commit `19bb525` straight away, Docker Hub reachable).
+
+- **First run:** `ok=109 changed=47 failed=0`, 6 m 17 s. The package upgrade took 3 m 7 s of it. No comparison with B12's 8 m 32 s: that run had no stack wait, and the upgrade and download times vary.
+
+  | Time since the start | |
+  |---|---|
+  | 4 m 5 s | Portainer marked `dns` as deployed |
+  | 4 m 9 s | Pi-hole answered its first query from the LAN |
+  | 4 m 20 s | The roles and their handlers had finished (`backup` and `homelab_status` included); the final wait started |
+  | 4 m 21 s | The play printed `dns: deployed.` |
+  | 6 m 17 s | The play ended. The final wait took 1 m 56 s, of which 1 m 43 s was for `news` |
+
+- **Order in this run:** `dns` 11:46:15, `proxy` 11:46:38, `vpn` 11:46:40, `news` 11:48:23.
+- **DNS during the rest of the play:** 1 of 274 queries got no answer (`pihole.home.arpa`, 11:46:55). Cause unproven, as in run 4.
+- **Second run right after:** `ok=88 changed=0 failed=0`, 42 s. No container was replaced, and the stored env stayed the same.
+- **Afterwards:** four stacks active, six containers up (`news`, `pihole` and `wireguard` healthy), 0 failed units, Docker 29.10.2, `ExtServers` 192.168.77.10.
+- **Git polling starts by itself on a healthy rebuild:** with no Portainer restart and nothing changed, `lastSync` moved from 11:46:14 to 11:51:15 and 11:56:15. The restart step in `restore.md` is only for a rebuild where every stack failed at first.
+- The secret check was clean for both logs.
 
 ### Open items from B13
 
 - **Low priority: Portainer can end up using the host's own Pi-hole for DNS.** While Pi-hole is down it then can't resolve `github.com`, so it can't clone the repo to bring `dns` back. Seen on the test VM only, 22 Dec. Production doesn't have it: `ExtServers: [host(192.168.77.1)]`, the gateway, read 22 Dec 10:29 after the 10:03 reboot. Cause unverified: Docker's note in the file says it used its default name servers, so the host's `/etc/resolv.conf` probably had none when Portainer started.
-  - **Check (read-only), after the B13 tests:** reboot the test VM, and before anything else restarts them, read `ExtServers` in `portainer`, `npm` and `news`: `docker cp <name>:/etc/resolv.conf - | tar -xO | grep ExtServers`.
+  - **Not reproduced by one reboot of the test VM** (22 Dec 12:08, freshly built from zero): `ExtServers` was 192.168.77.10 in `portainer`, `npm` and `news` before and after, and the host's `/etc/resolv.conf` listed 192.168.77.10. Afterwards: four stacks active, six containers up, 0 failed units. The cause stays unverified, and the item stays open.
+  - **To check a server (read-only):** `docker cp <name>:/etc/resolv.conf - | tar -xO | grep ExtServers`.

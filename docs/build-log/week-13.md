@@ -1,6 +1,6 @@
 # Week 13: finish Pocket News, then the server cleanup
 
-**Date:** 19 Dec 2026 · **Status:** in progress. A4 done: the WireGuard revoke fix (PR #13) is tested on the test VM and on production since 19 Dec. A5 and A6 (the Portainer socket gap and `portainer_stacks` in `--check`) are fixed (PR #15), tested on the test VM, and on production since 19 Dec. B1 (docs catch-up) merged (PR #16). B9 adds CI for the news code and the stacks (PR #17), no server change. B10 adds tests in `tests/` that CI runs, no server change. A7 (Pocket News small items, PR #19) is tested on the test VM, and on production since 20 Dec 08:50; its first morning build on 21 Dec passed. A8 releases `v2.3.0` and tags `week-13` (PR #20). B3 (apt `lock_timeout`) is tested on the test VM, including two runs from zero, and on production since 21 Dec. C1 (Pocket News: Financial and Technology refocused, Science removed) is tested on the test VM, and on production since 21 Dec (PR #22). C2 (Pocket News: summaries and links on Today's Reading, section pages as full-page divider pictures) is tested on the test VM, and on production since 21 Dec (PR #23); the first real issue with C1 and C2, 22 Dec, built with 28 articles and no failed feed. B12 (retries for the image pulls and Docker's GPG key) is tested on the test VM, including a run from zero, and on production since 22 Dec (PR #24). B13 (`site.yml` waits for the stacks and fails if one didn't deploy) is tested on the test VM, including a run from zero, and on production since 22 Dec (PR #25). B2 records Pi-hole's lists and allowed domains, and that Wazuh is dropped (docs only)
+**Date:** 19 Dec 2026 · **Status:** in progress. A4 done: the WireGuard revoke fix (PR #13) is tested on the test VM and on production since 19 Dec. A5 and A6 (the Portainer socket gap and `portainer_stacks` in `--check`) are fixed (PR #15), tested on the test VM, and on production since 19 Dec. B1 (docs catch-up) merged (PR #16). B9 adds CI for the news code and the stacks (PR #17), no server change. B10 adds tests in `tests/` that CI runs, no server change. A7 (Pocket News small items, PR #19) is tested on the test VM, and on production since 20 Dec 08:50; its first morning build on 21 Dec passed. A8 releases `v2.3.0` and tags `week-13` (PR #20). B3 (apt `lock_timeout`) is tested on the test VM, including two runs from zero, and on production since 21 Dec. C1 (Pocket News: Financial and Technology refocused, Science removed) is tested on the test VM, and on production since 21 Dec (PR #22). C2 (Pocket News: summaries and links on Today's Reading, section pages as full-page divider pictures) is tested on the test VM, and on production since 21 Dec (PR #23); the first real issue with C1 and C2, 22 Dec, built with 28 articles and no failed feed. B12 (retries for the image pulls and Docker's GPG key) is tested on the test VM, including a run from zero, and on production since 22 Dec (PR #24). B13 (`site.yml` waits for the stacks and fails if one didn't deploy) is tested on the test VM, including a run from zero, and on production since 22 Dec (PR #25). B2 records Pi-hole's lists and allowed domains, and that Wazuh is dropped (docs only). B5 (`dhcp.multiDNS` in Git) is tested on the test VM, including a run from zero; production follows with the merge
 
 Part A finishes Pocket News (Week 12's open items); part B is the rest of the server cleanup, one change per day, test VM first. Pocket News' own Week 13 items so far (issue No. 3, the date-first title, the X4 on CrossInk 2.0.0) are recorded in the [Week 12 build log](week-12.md).
 
@@ -720,6 +720,7 @@ PR #25 merged 22 Dec (`fefe7bb`). Run by me; results as I reported them.
 
 - **Low priority: Portainer can end up using the host's own Pi-hole for DNS.** While Pi-hole is down it then can't resolve `github.com`, so it can't clone the repo to bring `dns` back. Seen on the test VM only, 22 Dec. Production doesn't have it: `ExtServers: [host(192.168.77.1)]`, the gateway, read 22 Dec 10:29 after the 10:03 reboot. Cause unverified: Docker's note in the file says it used its default name servers, so the host's `/etc/resolv.conf` probably had none when Portainer started.
   - **Not reproduced by one reboot of the test VM** (22 Dec 12:08, freshly built from zero): `ExtServers` was 192.168.77.10 in `portainer`, `npm` and `news` before and after, and the host's `/etc/resolv.conf` listed 192.168.77.10. Afterwards: four stacks active, six containers up, 0 failed units. The cause stays unverified, and the item stays open.
+  - **Seen again on the test VM, 23 Dec, with a likely cause.** The VM woke up at 10:44:46, just after `eth0` had lost its DHCP lease. At that moment the missed nightly backup started, and it restarted `pihole`, `npm` and `portainer` between 10:44:53.5 and 10:44:54.2. The host's `resolv.conf` was last written at 10:44:54.6, after that. `portainer` and `npm` then had `host(127.0.0.1)`; `news`, which the backup didn't restart, still had 192.168.77.10. `docker restart portainer` fixed it. The timing fits, but it isn't proven. Production's address and DNS come from netplan, not from a DHCP lease, so this path shouldn't happen there. The item stays open.
   - **To check a server (read-only):** `docker cp <name>:/etc/resolv.conf - | tar -xO | grep ExtServers`.
 
 ## B2: Pi-hole's lists written down, Wazuh dropped
@@ -768,3 +769,30 @@ I ran the real FTL v6.9 binary in WSL, in a sandbox without network access: the 
 - `dhcp.multiDNS`: `true`, from the volume only.
 - **Also only in the volume:** `dhcp.netmask` (255.255.255.0), `dhcp.hosts` (5 reservations), `webserver.api.pwhash` and `files.macvendor` (set by the image).
 - `dns.interface` and `webserver.domain` are at their defaults, so the cleanup after the v1 import is done.
+
+### Tests on the test VM (23 Dec)
+
+From `16-b13-tested`, with DHCP off the whole time: `dhcp.active` false, no DHCP lines in `dnsmasq.conf` and nothing listening on UDP 67.
+
+| Time | Step | `dhcp.multiDNS` |
+|---|---|---|
+| 10:47:09 | Set by hand, to copy production | `true`, volume only |
+| 10:51:10 | `dns` stack switched to the branch | `true`, from the compose file |
+| 10:55:03 | Stack switched back to `main`, like a revert | `false` |
+| 10:56:10 | `pihole-FTL --config dhcp.multiDNS true` | `true`, volume only |
+
+- **DNS was down for about 4 s** for each redeploy, with the images already on the server.
+- **Portainer 2.45.4:** changing the reference under "Edit stack settings" and saving stored it, but didn't redeploy. "Pull and redeploy" did.
+- **From zero** (`01-fresh-install`, stacks from the branch at `1bca9a6`): `ok=109 changed=47 failed=0`, 10 m 14 s. The setting was on and came from the compose file, all six containers were up, 0 failed units, and DNS answered.
+- **Second run:** `ok=88 changed=0 failed=0`, 45 s. No container was replaced.
+- **Lost queries again, as in B13:** in the first probe, 24 of 2,130 queries got no answer (the redeploy included), and the single losses came about every 14 s, starting before the redeploy. In the second probe, the only losses were during the redeploy (4 of 874). Cause unproven.
+
+**Unproven until production:** the generated line there, a real client renewing its lease, and the 5 reservations after the redeploy.
+
+**Rollback:** revert the commit. That leaves `dhcp.multiDNS` off, which is harmless. `docker exec pihole pihole-FTL --config dhcp.multiDNS true` puts it back, with a short DNS restart, so it can wait for a quiet time.
+
+### Next, each on its own day
+
+1. **Pi-hole `2026.12.0`,** released 20 Dec. Its release notes list 21 security advisories, one of them a crash of DNS, DHCP and the web interface by anyone who can reach the web port, without logging in.
+2. **B14** (above).
+3. **B7.**

@@ -590,8 +590,8 @@ Whatever you roll back to, `mark "ROLLBACK: <what and why>"` first, so the log s
 - ☑ `FTLCONF_dhcp_multiDNS: "true"` in `stacks/dns/compose.yaml`, so v1's "advertise DNS multiple times" survives a rebuild. *Added in Week 13 (B5, [build log](../build-log/week-13.md)). Before that, production had it only from the Teleporter import.*
 - **`systemd-networkd-wait-online` times out** each time the apt timers run (00:05, 06:27 and 11:36 on 2026-11-29); updates still run. Probably the Wi-Fi adapter `wlp3s0`, which the installer didn't configure. Check with `networkctl` and, if so, limit wait-online to `enp5s0`.
 - NPM's custom certificate is still named `test-homelab`, the server it was uploaded on. Rename it to something like `home.arpa (private CA)`.
-- The ThinkPad's firmware has only Microsoft's 2011 UEFI CA. Add the 2023 CA (`fwupdmgr`), or look for a newer Lenovo BIOS, before Ubuntu's boot loader updates need it.
-- Remove the stale boot entries from old installs: `sudo efibootmgr -b 0000 -B`, and the same for `0001` and `0002` (check the numbers with `efibootmgr` first; they may change after the install).
+- ☑ The ThinkPad's firmware had only Microsoft's 2011 UEFI CA, and Ubuntu's boot loader updates will need the 2023 one. *Added with `fwupdmgr` on 23 Dec 2026 (Week 13, B4, [build log](../build-log/week-13.md#b4-microsofts-2023-uefi-certificate-on-the-thinkpad)). The 2011 CA is still there.*
+- **Still open, optional:** remove the stale boot entries from old installs, 0000 (Windows), 0001 (debian) and 0002 (kali): `sudo efibootmgr -b 0000 -B`, and the same for `0001` and `0002` (check the numbers with `efibootmgr` first; they may change after the install).
 
 ---
 

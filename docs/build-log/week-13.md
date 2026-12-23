@@ -1,6 +1,6 @@
 # Week 13: finish Pocket News, then the server cleanup
 
-**Date:** 19 Dec 2026 · **Status:** in progress. A4 done: the WireGuard revoke fix (PR #13) is tested on the test VM and on production since 19 Dec. A5 and A6 (the Portainer socket gap and `portainer_stacks` in `--check`) are fixed (PR #15), tested on the test VM, and on production since 19 Dec. B1 (docs catch-up) merged (PR #16). B9 adds CI for the news code and the stacks (PR #17), no server change. B10 adds tests in `tests/` that CI runs, no server change. A7 (Pocket News small items, PR #19) is tested on the test VM, and on production since 20 Dec 08:50; its first morning build on 21 Dec passed. A8 releases `v2.3.0` and tags `week-13` (PR #20). B3 (apt `lock_timeout`) is tested on the test VM, including two runs from zero, and on production since 21 Dec. C1 (Pocket News: Financial and Technology refocused, Science removed) is tested on the test VM, and on production since 21 Dec (PR #22). C2 (Pocket News: summaries and links on Today's Reading, section pages as full-page divider pictures) is tested on the test VM, and on production since 21 Dec (PR #23); the first real issue with C1 and C2, 22 Dec, built with 28 articles and no failed feed. B12 (retries for the image pulls and Docker's GPG key) is tested on the test VM, including a run from zero, and on production since 22 Dec (PR #24). B13 (`site.yml` waits for the stacks and fails if one didn't deploy) is tested on the test VM, including a run from zero, and on production since 22 Dec (PR #25). B2 records Pi-hole's lists and allowed domains, and that Wazuh is dropped (docs only). B5 (`dhcp.multiDNS` in Git) is tested on the test VM, including a run from zero; production follows with the merge
+**Date:** 19 Dec 2026 · **Status:** in progress. A4 done: the WireGuard revoke fix (PR #13) is tested on the test VM and on production since 19 Dec. A5 and A6 (the Portainer socket gap and `portainer_stacks` in `--check`) are fixed (PR #15), tested on the test VM, and on production since 19 Dec. B1 (docs catch-up) merged (PR #16). B9 adds CI for the news code and the stacks (PR #17), no server change. B10 adds tests in `tests/` that CI runs, no server change. A7 (Pocket News small items, PR #19) is tested on the test VM, and on production since 20 Dec 08:50; its first morning build on 21 Dec passed. A8 releases `v2.3.0` and tags `week-13` (PR #20). B3 (apt `lock_timeout`) is tested on the test VM, including two runs from zero, and on production since 21 Dec. C1 (Pocket News: Financial and Technology refocused, Science removed) is tested on the test VM, and on production since 21 Dec (PR #22). C2 (Pocket News: summaries and links on Today's Reading, section pages as full-page divider pictures) is tested on the test VM, and on production since 21 Dec (PR #23); the first real issue with C1 and C2, 22 Dec, built with 28 articles and no failed feed. B12 (retries for the image pulls and Docker's GPG key) is tested on the test VM, including a run from zero, and on production since 22 Dec (PR #24). B13 (`site.yml` waits for the stacks and fails if one didn't deploy) is tested on the test VM, including a run from zero, and on production since 22 Dec (PR #25). B2 records Pi-hole's lists and allowed domains, and that Wazuh is dropped (docs only). B5 (`dhcp.multiDNS` in Git) is tested on the test VM, including a run from zero, and on production since 23 Dec (PR #27). B4 (Microsoft's 2023 UEFI certificate on the ThinkPad) is done on production, 23 Dec. B15 (Pi-hole `2026.12.0`, pinned by digest) is tested on the test VM, including a rollback and a run from zero; production follows with the merge.
 
 Part A finishes Pocket News (Week 12's open items); part B is the rest of the server cleanup, one change per day, test VM first. Pocket News' own Week 13 items so far (issue No. 3, the date-first title, the X4 on CrossInk 2.0.0) are recorded in the [Week 12 build log](week-12.md).
 
@@ -787,12 +787,103 @@ From `16-b13-tested`, with DHCP off the whole time: `dhcp.active` false, no DHCP
 - **Second run:** `ok=88 changed=0 failed=0`, 45 s. No container was replaced.
 - **Lost queries again, as in B13:** in the first probe, 24 of 2,130 queries got no answer (the redeploy included), and the single losses came about every 14 s, starting before the redeploy. In the second probe, the only losses were during the redeploy (4 of 874). Cause unproven.
 
-**Unproven until production:** the generated line there, a real client renewing its lease, and the 5 reservations after the redeploy.
+**Unproven until production:** the generated line there, a real client renewing its lease, and the 5 reservations after the redeploy. All three were checked there the same day (below).
 
 **Rollback:** revert the commit. That leaves `dhcp.multiDNS` off, which is harmless. `docker exec pihole pihole-FTL --config dhcp.multiDNS true` puts it back, with a short DNS restart, so it can wait for a quiet time.
 
-### Next, each on its own day
+### B5 on production (23 Dec, 11:15)
+
+PR #27 merged 23 Dec (`674d0be`). Results as I reported them.
+
+- **Portainer recreated `pihole` at 11:15:41:** healthy, same image.
+- **Before and after, only two things differ:** the creation time, and `dhcp.multiDNS`, which now comes from the compose file instead of only the volume.
+- **Unchanged:** the `dns-server` line (three times `0.0.0.0`) and the 5 reservations. DNS answers, and Portainer's DNS is 192.168.77.1.
+- **A real client:** `ipconfig /renew` on the Windows desktop worked. The lease expiry moved from 10:29:47 to 11:17:22 on 24 Dec ("Lease Obtained" stays the same on a renewal). It listed 192.168.77.10 three times before and after.
+
+### Next, as planned on 23 Dec
+
+Item 1 is [B15](#b15-pi-hole-2026120), moved to the same day by my decision.
 
 1. **Pi-hole `2026.12.0`,** released 20 Dec. Its release notes list 21 security advisories, one of them a crash of DNS, DHCP and the web interface by anyone who can reach the web port, without logging in.
 2. **B14** (above).
 3. **B7.**
+
+## B4: Microsoft's 2023 UEFI certificate on the ThinkPad
+
+Production only, no repo change. Done by me on 23 Dec, 11:41 to 11:53; results as I reported them.
+
+- **Before:** six containers up, 0 failed units, and backup `2026-12-23_1141` pulled to WSL and tested with `gzip -t`.
+- **The update:** `sudo fwupdmgr update 5bc922b7bd1adb5b6f99592611404036bd9f42d0` (UEFI CA 2011 to 2023) installed without errors.
+- **What changed in the firmware's list of allowed certificates (db):** only two were added, `Microsoft UEFI CA 2023` and `Microsoft Option ROM UEFI CA 2023`, both part of the same update. `Microsoft Corporation UEFI CA 2011` is still there.
+- **After a restart by hand** (up 11:51:19): Secure Boot on, both UEFI CA certificates there, 0 failed units, six containers up (`news`, `pihole` and `wireguard` healthy). DNS answers, doubleclick.net is blocked, the desktop renewed its lease from 192.168.77.10, and the BGW320's DHCP is off.
+- **No `shim-signed` hold** was set before or after.
+- **Left out on purpose:** KEK CA 2023 and the dbx update. One firmware change at a time, and the new certificate doesn't need them.
+- **Still open, optional:** the old boot entries 0000 (Windows), 0001 (debian) and 0002 (kali).
+
+## B15: Pi-hole 2026.12.0
+
+Branch `fix-pihole-2026.12.0`, 23 Dec. Server change: the `dns` stack, through Portainer's Git poll after the merge. It brings FTL 6.9 → 6.9.1, Core 6.6 → 6.7 and Web 6.6.1 → 6.6.2.
+
+**Why now:** the release fixes 21 security advisories. One of them lets anyone who can reach the web port stop DNS, DHCP and the web interface without logging in.
+
+**My decision:** production gets it on 23 Dec, after B5 and B4. That's a conscious exception to one server change per day. Downtime is fine. Merge cutoff 22:00, and no merge if the rollback test or the from-zero run hasn't passed by 21:00.
+
+### What changed, read in the source of both releases
+
+- **Settings:** no `FTLCONF_` setting was added or removed.
+- **Databases:** FTL's version (22) and gravity's (21) are the same. FTL adds one row to its own: a fingerprint of the login credentials. Web sessions saved by an older version aren't restored, so everyone logs in again.
+- **DHCP:** the code for the lease file and for the generated DHCP lines is unchanged.
+- **DNS to Unbound:** FTL now uses connected UDP sockets.
+- **Weekly gravity job:** it runs as `pihole` instead of starting as root, and a new `gravity.lock` stops two runs at once.
+- **`homelab_status`:** the status numbers it counts are the same. Its blocked percentage may rise slightly, because blocked duplicate queries are now counted.
+- **A new volume** gets the default blocklist straight into the database, no longer through `adlists.list`.
+
+The image is now pinned by tag and digest, as Unbound's is (the Pi-hole half of B8's digest item).
+
+### What Portainer does when a pull fails
+
+Read in Portainer 2.45.4's source, not tested here:
+
+- **The Git poll pulls first.** If a pull fails, it stops there and the old container keeps running.
+- **It tries again at the next poll,** about 5 minutes later: the new commit is saved only after a successful deploy.
+- **"Pull and redeploy" is the wrong button then.** Portainer takes a stack in the error state down before it redeploys it, so DNS would stop first. Use it only when the cause is fixed and the image is already on the server. [restore.md](../runbooks/restore.md) says the same.
+
+### Tests on the test VM (23 Dec)
+
+The VM started on `16-b13-tested`; at 12:00 its Git poll moved it to that day's `main`. DHCP was off the whole time, and nothing listened on UDP 67. The `dns` stack followed a throwaway branch, `test-b15`, and every change arrived through the Git poll, as on production.
+
+| Time | Step | DNS down |
+|---|---|---|
+| 12:11 | 2026.11.0 → 2026.12.0 | about 4 s |
+| 12:21 | Back to 2026.11.0, on the same volume | about 4 s |
+| 12:31 | 2026.12.0 again | about 4 s |
+
+- **Pull before stop, all three times,** in Docker's event log. Only `pihole` was recreated, never `unbound`.
+- **The upgrade:** no new warnings in Pi-hole's log, all files in the volume still 1000:1000, settings unchanged, and the status job read the database.
+- **The rollback works:** 2026.11.0 started without database errors. The query history, the domain count and all 167 settings were still there, and its own weekly gravity job ran.
+- **The new weekly gravity job, run by hand** exactly as in the crontab: it ran as `pihole`, without errors, and every DNS query was answered and blocked as it should be meanwhile.
+- **Domain count, 80,609 → 91,975:** the Steven Black list had grown since the VM's last update on 5 Dec. Both counts match the list's own files.
+- **Web interface** (checked by me): login works on both versions, and on 2026.12.0 the DHCP page shows the server off and locked.
+- **Lost queries again, as in B13 and B5:** outside the three redeploys, 19 of 4,487 queries got no answer. Cause still unproven.
+- **From zero** (`01-fresh-install`, stacks from the branch at `7babfa1`): `ok=109 changed=47 failed=0`, 10 m 40 s. Pi-hole was 2026.12.0 with the pinned digest, six containers were up, with 0 failed units.
+  - **The default blocklist is there:** Steven Black, enabled, 91,975 domains, and doubleclick.net is blocked.
+  - **DHCP is off:** `dhcp.active` false, no DHCP lines in `dnsmasq.conf`, nothing listening on UDP 67.
+  - **One `✗` in the first start's log is harmless:** "Migrating the list's cache directory" looks for an old cache folder, and a new volume has none. 2026.11.0 has the same code.
+- **Second run:** `ok=88 changed=0 failed=0`, 46 s. No container was replaced.
+
+**Not covered by the VM:** real DHCP leases, a database the size of production's, and a gravity run with production's six lists.
+
+### Rollback
+
+1. **A PR that changes only the image line back,** to `pihole/pihole:2026.11.0@sha256:66c798d79a95c2691f280329c3611dba1746117c61c9f331907ca35a06a52778`. Reverting the whole PR would remove the docs too.
+2. **If the volume is damaged:** restore `dns_pihole_data` from the backup made right before the merge ([restore.md](../runbooks/restore.md)).
+
+### Open item from B15
+
+- **Sunday 27 Dec, after 05:00:** check that production's first weekly gravity run as `pihole` worked. It starts between 03:00 and 05:00, at a minute picked when the container is created. Read-only:
+  ```bash
+  ssh homelab-prod 'docker exec pihole sh -c "stat -c \"%U %y\" /var/log/pihole/pihole_updateGravity.log; tail -n 25 /var/log/pihole/pihole_updateGravity.log"; docker exec pihole pihole-FTL sqlite3 -readonly /etc/pihole/gravity.db "SELECT * FROM info; SELECT id, enabled, status, number FROM adlist;"'
+  ```
+  Good: the log belongs to `pihole`, is from that morning, and ends with "Done". For the enabled lists, status 1 (updated) or 2 (unchanged) is fine; 3 or 4 means the download failed.
+- **Until then, keep the 2026.11.0 image on the server.** Don't prune images.
+

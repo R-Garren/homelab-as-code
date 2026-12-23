@@ -33,14 +33,14 @@
 
 | Service | Version | Job |
 | --- | --- | --- |
-| [Pi-hole](https://pi-hole.net/) | 2026.11.0 | DNS filtering and DHCP for the home LAN |
+| [Pi-hole](https://pi-hole.net/) | 2026.12.0 | DNS filtering and DHCP for the home LAN |
 | [Unbound](https://nlnetlabs.nl/projects/unbound/about/) | 1.26.2 | Recursive resolver behind Pi-hole that validates DNSSEC. No third-party DNS provider |
 | [Nginx Proxy Manager](https://nginxproxymanager.com/) | 2.17.1 | HTTPS for every admin page, with certificates from a private CA |
 | [Portainer CE](https://www.portainer.io/) | 2.45.4 LTS | Deploys the app stacks from this repo and redeploys them when `main` changes |
 | [WireGuard](https://www.wireguard.com/) | `procustodibus/wireguard` v1.0.20260223 | Remote access: my phone reaches the LAN and uses Pi-hole from any network |
 | [Calibre](https://calibre-ebook.com/) (Pocket News) | 9.20.0, image built from [`stacks/news/`](stacks/news/) | A daily newspaper: builds one EPUB from RSS feeds at 04:30 and serves it over OPDS to my Xteink X4 e-reader |
 
-Images are pinned by version, and Unbound, Nginx Proxy Manager and WireGuard also by digest. The news image is built from a Debian base pinned by digest, with Calibre checked against its published SHA-512.
+Images are pinned by version, and Pi-hole, Unbound, Nginx Proxy Manager and WireGuard also by digest. The news image is built from a Debian base pinned by digest, with Calibre checked against its published SHA-512.
 
 ## Highlights
 

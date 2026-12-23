@@ -9,7 +9,7 @@ Which blocklists and allowed domains production's Pi-hole uses, what the allowed
 | | |
 |---|---|
 | **Tested** | The [read-only command](#read-the-lists-read-only), on production, 22 Dec 2026 |
-| **Untested** | [Putting the lists back by hand](#put-the-lists-back-by-hand). The menu names come from the source of Pi-hole's web interface v6.6.1, the version in the `2026.11.0` image |
+| **Untested** | [Putting the lists back by hand](#put-the-lists-back-by-hand). The menu names come from the source of Pi-hole's web interface v6.6.1; v6.6.2, the version in the `2026.12.0` image, didn't change them |
 
 ## Blocklists
 

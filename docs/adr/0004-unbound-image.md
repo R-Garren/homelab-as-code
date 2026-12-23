@@ -52,7 +52,7 @@ What the image looks like inside, from its Dockerfile and default config:
 
 Unbound stays host-only through the port mapping instead: `127.0.0.1:5335:53`. The file also allows queries from `172.16.0.0/12`, the range Docker gives its networks, because Pi-hole's queries arrive through Docker's port mapping from the stack network, not from the container's own `127.0.0.1`. On the test VM that network is `172.18.0.0/16`, not Docker's default `172.17.0.0/16`, so a narrower rule would have refused Pi-hole.
 
-**Pi-hole** uses the official `pihole/pihole` image, pinned to the date-style tag `2026.11.0`. There was nothing to choose there.
+**Pi-hole** uses the official `pihole/pihole` image, pinned to the date-style tag `2026.11.0` at first, and by tag and digest since `2026.12.0` (Week 13, B15). There was nothing to choose there.
 
 ## Consequences
 

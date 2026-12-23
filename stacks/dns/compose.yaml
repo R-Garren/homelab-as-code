@@ -35,6 +35,9 @@ services:
       FTLCONF_dhcp_end: "${PIHOLE_DHCP_END:-}"
       FTLCONF_dhcp_router: "${PIHOLE_DHCP_ROUTER:-}"
       FTLCONF_dhcp_leaseTime: "${PIHOLE_DHCP_LEASE_TIME:-}"
+      # Send Pi-hole's address three times, so devices don't add a DNS server of their own.
+      # Does nothing while DHCP is off. Removing this line resets the setting to false.
+      FTLCONF_dhcp_multiDNS: "true"
       FTLCONF_ntp_ipv4_active: "false"
       FTLCONF_ntp_ipv6_active: "false"
       FTLCONF_ntp_sync_active: "false"

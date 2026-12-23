@@ -53,7 +53,7 @@ Phones, tablets and watches use private (randomized) MAC addresses. A reservatio
 |---|---|
 | Range | 192.168.77.100–192.168.77.249 |
 | Router (gateway) option | 192.168.77.1 |
-| DNS server | 192.168.77.10 only |
+| DNS server | 192.168.77.10 only, sent three times (`FTLCONF_dhcp_multiDNS` in `stacks/dns/compose.yaml`), because some devices add a DNS server of their own when they get only one |
 | Lease time | 24 hours |
 | Domain | home.arpa |
 

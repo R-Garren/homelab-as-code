@@ -732,3 +732,39 @@ Branch `docs-b2-pihole-lists`, 22 Dec. Docs only: no server or VM change.
 - **Found in Pi-hole's docs:** an allowed domain overrides every blocklist, Hagezi Tif (malware and phishing) included. It's in the [security baseline](../security-baseline.md#decisions-and-accepted-risks) as an accepted risk.
 - **Not chosen:** applying the lists with Ansible through Pi-hole's API. It would keep Git and the server in step, but it's a server change that needs the admin password; a separate item, if ever.
 - **Wazuh is dropped, not paused** (decided 20 Dec): the lab's hardware can't carry its overhead. The security baseline said "paused until after v2.x". The mentions of v1's Wazuh in the network docs and the Week 10 log stay, as history.
+
+## The paper on 23 Dec, and a new open item (B14)
+
+Reported by me from production's logs and from the X4.
+
+- **The 04:30 build failed.** Pass 1 finished with 2 articles missing. In pass 2 Calibre crashed: `ebook-convert failed (-6): munmap_chunk(): invalid pointer` (SIGABRT). What triggered it is unknown.
+- **The 05:00 retry worked:** `done: 2026-12-23 Wednesday, 24 articles, 1 failed feed(s), 33 skipped`. Pass 1 missed 2 articles, pass 2 missed 1, and pass 3 missed 2 and published without them.
+- **The failed feed:** ABC News Business, an SSL handshake timeout, logged three times in the retry.
+- **HTTP 403 pages** from The Hill and Kotaku in both builds. Politics was trimmed from 3/2/3 to 2 per group.
+- **Homelab status,** 04:20:36: all OK.
+- **On the X4:** the paper reads good. There are a few repeat articles, but I'm OK with that, so no action. Not checked: which articles, and whether they repeat within the issue or from an earlier day.
+
+### Open item: B14, a Calibre crash throws away a finished pass
+
+In `stacks/news/app/build.py`, a crash of `ebook-convert` in pass 2 or 3 raises `RuntimeError` and discards the last good pass. Only a timeout keeps it. On 23 Dec pass 1 had already produced an EPUB, and only the 05:00 retry saved the paper. Idea: publish the last good pass after a crash too, and retry pass 1 once if it crashes. Not fixed in B5.
+
+## B5: Pi-hole's `dhcp.multiDNS` in Git
+
+Production had `dhcp.multiDNS` on only because of the v1 import, so a rebuild without a restore would have lost it. `stacks/dns/compose.yaml` now sets `FTLCONF_dhcp_multiDNS: "true"`.
+
+### What it does
+
+Read in the source of FTL v6.9, the version in the `2026.11.0` image.
+
+- With DHCP on, FTL writes `dhcp-option=option:dns-server,0.0.0.0,0.0.0.0,0.0.0.0` to `dnsmasq.conf`. Each `0.0.0.0` stands for Pi-hole's own address, so clients get the same DNS server three times instead of once.
+- **It's for networks with one DNS server,** like this one: some devices add a server of their own when they get only one. It doesn't stop a device with a hardcoded DNS server or DNS over HTTPS.
+- **In the web UI** the checkbox is greyed out, with a padlock. `pihole-FTL --config` refuses to change it too.
+- **A revert turns it off, not back to how it was.** FTL notes in `pihole.toml` which settings came from the environment, and resets them to their default when the variable is gone.
+
+I ran the real FTL v6.9 binary in WSL, in a sandbox without network access: the generated line is the same whether the setting comes from `pihole.toml` or from the environment, and removing the variable reset it to `false`. A full DHCP lease in that sandbox didn't work, so that says nothing about what a client receives.
+
+### Production before the change (23 Dec, about 10:40, read-only, run by me)
+
+- `dhcp.multiDNS`: `true`, from the volume only.
+- **Also only in the volume:** `dhcp.netmask` (255.255.255.0), `dhcp.hosts` (5 reservations), `webserver.api.pwhash` and `files.macvendor` (set by the image).
+- `dns.interface` and `webserver.domain` are at their defaults, so the cleanup after the v1 import is done.

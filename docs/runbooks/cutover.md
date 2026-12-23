@@ -440,7 +440,7 @@ If the desktop gets no address from Pi-hole within a minute: that's a Gate 2 pro
 
 **If the configuration was imported anyway** (as on 2026-11-28): the settings the compose file sets with `FTLCONF_` variables are locked and keep v2's values. Pi-hole logs a `TELEPORTER_SKIPPED` message for each; on 2026-11-28 there were 7: `dns.hosts`, `dns.domain.name`, `dhcp.leaseTime`, three `ntp` settings, `webserver.port`. Everything else takes v1's value:
 - the five DHCP reservations, so 5.4 is already done (check them instead)
-- `dhcp.multiDNS` (on, as on v1) and `dhcp.netmask`: fine to keep, but `dhcp.multiDNS` isn't in the compose file, so a rebuild turns it off again
+- `dhcp.multiDNS` (on, as on v1) and `dhcp.netmask`: fine to keep, and `dhcp.multiDNS` has been in the compose file since Week 13 (B5), so it's locked now too
 - **`dns.interface` = `enp5s0` and `webserver.domain` = `pihole.lan`: set these back** to empty and `pi.hole` (**Settings** → **All settings**, Expert mode), then **Save & Apply**
 - v1's DHCP leases, which are harmless and expire
 
@@ -587,7 +587,7 @@ Whatever you roll back to, `mark "ROLLBACK: <what and why>"` first, so the log s
 - ☐ Tag the milestone and the release, after the merge: `week-10` and `v2.0.0`.
 
 **Later, each on its own day**
-- `FTLCONF_dhcp_multiDNS: "true"` in `stacks/dns/compose.yaml`, so v1's "advertise DNS multiple times" survives a rebuild. It's on in production now only because the Teleporter import brought it (a `dns` stack change: test VM first, from zero).
+- ☑ `FTLCONF_dhcp_multiDNS: "true"` in `stacks/dns/compose.yaml`, so v1's "advertise DNS multiple times" survives a rebuild. *Added in Week 13 (B5, [build log](../build-log/week-13.md)). Before that, production had it only from the Teleporter import.*
 - **`systemd-networkd-wait-online` times out** each time the apt timers run (00:05, 06:27 and 11:36 on 2026-11-29); updates still run. Probably the Wi-Fi adapter `wlp3s0`, which the installer didn't configure. Check with `networkctl` and, if so, limit wait-online to `enp5s0`.
 - NPM's custom certificate is still named `test-homelab`, the server it was uploaded on. Rename it to something like `home.arpa (private CA)`.
 - The ThinkPad's firmware has only Microsoft's 2011 UEFI CA. Add the 2023 CA (`fwupdmgr`), or look for a newer Lenovo BIOS, before Ubuntu's boot loader updates need it.

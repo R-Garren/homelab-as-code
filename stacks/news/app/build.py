@@ -24,6 +24,7 @@ import os
 import posixpath
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -2489,12 +2490,31 @@ def calibre_failures(stdout, max_lines=40):
     return out
 
 
+class CalibreError(RuntimeError):
+    """ebook-convert crashed, ended with an error, or left no EPUB. Its message fits in one log
+    line; `stderr` is the end of what ebook-convert printed."""
+
+    def __init__(self, returncode, stderr=""):
+        if returncode < 0:
+            try:
+                name = signal.Signals(-returncode).name
+            except ValueError:
+                name = f"signal {-returncode}"
+            self.verb, self.reason = "crashed", name
+        else:
+            self.verb = "failed"
+            self.reason = f"exit code {returncode}" if returncode else "no EPUB"
+        self.stderr = stderr.strip()[-1500:]
+        super().__init__(f"Calibre {self.verb} ({self.reason})")
+
+
 def run_calibre(paper, plan, date, issue, title, work, timeout=PASS_LIMIT):
     """plan -> EPUB with ebook-convert and the recipe. Returns the EPUB's path.
 
     Each pass gets its own `work` folder, so an earlier pass's EPUB survives a later one.
     Calibre's temporary files go there too, and leave with the build's work folder.
-    Raises subprocess.TimeoutExpired if ebook-convert takes longer than `timeout` seconds."""
+    Raises CalibreError if ebook-convert fails, and subprocess.TimeoutExpired if it takes longer
+    than `timeout` seconds. Any other error isn't Calibre's, and stops the build."""
     plan_path = os.path.join(work, "plan.json")
     with open(plan_path, "w", encoding="utf-8") as f:
         json.dump(recipe_plan(paper, plan), f)
@@ -2519,9 +2539,35 @@ def run_calibre(paper, plan, date, issue, title, work, timeout=PASS_LIMIT):
     res = subprocess.run(cmd, env=env, timeout=timeout, capture_output=True, text=True)
     sys.stdout.write("".join(line + "\n" for line in calibre_failures(res.stdout))[-20000:])
     if res.returncode != 0 or not os.path.exists(out):
-        log(f"ebook-convert failed ({res.returncode}): {res.stderr.strip()[-1500:]}")
-        raise RuntimeError("ebook-convert failed")
+        raise CalibreError(res.returncode, res.stderr)
     return out
+
+
+def calibre_pass(attempt, work, deadline, timeout, convert, tries=1):
+    """Run one pass, `convert(folder, timeout)`, and return (EPUB path, the crash it recovered
+    from or None). With `tries=2` a CalibreError gets a second try, if there's time for one.
+
+    Each try has its own folder, and a failed one is deleted at once: /tmp is small, and a
+    crashed ebook-convert may not have cleaned up. Every line it logs has "pass N:" in it."""
+    crash = None
+    for n in range(1, tries + 1):
+        folder = os.path.join(work, f"pass{attempt}" + (f"-try{n}" if n > 1 else ""))
+        os.makedirs(folder)
+        try:
+            return convert(folder, timeout), crash
+        except CalibreError as e:
+            crash = e
+            log(f"WARNING: pass {attempt}: {e}")
+            for line in e.stderr.splitlines():
+                log(f"pass {attempt}: ebook-convert: {line}")
+            shutil.rmtree(folder, ignore_errors=True)
+        if n < tries:
+            timeout = pass_timeout(deadline, time.monotonic())
+            if timeout is None:
+                log(f"pass {attempt}: no second try, less than {MIN_PASS // 60} minutes left")
+                break
+            log(f"pass {attempt}: trying once more")
+    raise crash
 
 
 def printed_links(path):
@@ -2687,8 +2733,10 @@ def cmd_build(args):
             # An article that can't be downloaded is replaced, and Politics rebalanced,
             # by choosing again without it and running Calibre again (up to 3 passes).
             # A later pass that can't start or finish in time leaves the last good pass to
-            # publish, without its missing articles; only a first pass that fails stops the paper.
+            # publish, without its missing articles, and so does one in which Calibre crashes.
+            # A crash in the first pass gets one more try; only a first pass that fails stops the paper.
             exclude = set()
+            published, crashes = None, []       # crashes: for last_result in state.json
             plan = out = None
             for attempt in range(1, 4):
                 timeout = pass_timeout(deadline, time.monotonic())
@@ -2701,18 +2749,29 @@ def cmd_build(args):
                 new_plan["my_day"] = my_day
                 if new_plan["article_count"] == 0:
                     raise RuntimeError("no articles at all; nothing to publish")
-                pass_dir = os.path.join(work, f"pass{attempt}")
-                os.makedirs(pass_dir)
+
+                def convert(folder, limit, new_plan=new_plan):
+                    return run_calibre(paper, new_plan, date, issue, title, folder, timeout=limit)
+
                 try:
-                    new_out = run_calibre(paper, new_plan, date, issue, title, pass_dir,
-                                          timeout=timeout or MIN_PASS)
+                    new_out, crash = calibre_pass(attempt, work, deadline, timeout or MIN_PASS, convert,
+                                                  tries=2 if out is None else 1)
+                except CalibreError as e:
+                    if out is None:
+                        raise RuntimeError(f"pass {attempt}: {e}") from e
+                    log(f"pass {attempt}: publishing pass {published} without its missing article(s)")
+                    crashes.append(f"Calibre {e.verb} in pass {attempt} ({e.reason}), published pass {published}")
+                    break
                 except subprocess.TimeoutExpired as e:
                     if out is None:
-                        raise RuntimeError(f"ebook-convert was stopped after {e.timeout:.0f} s") from e
+                        raise RuntimeError(f"pass {attempt}: ebook-convert was stopped after "
+                                           f"{e.timeout:.0f} s") from e
                     log(f"pass {attempt}: ebook-convert was stopped after {e.timeout:.0f} s; "
                         "publishing the last pass without the missing article(s)")
                     break
-                plan, out = new_plan, new_out
+                if crash:
+                    crashes.append(f"Calibre {crash.verb} in pass {attempt} ({crash.reason}), second try worked")
+                plan, out, published = new_plan, new_out, attempt
                 wanted = {a["url"] for a in ([plan["lead"]] if plan["lead"] else [])
                           + [a for s in plan["sections"] for a in s["articles"]]}
                 missing = wanted - printed_links(out)
@@ -2779,7 +2838,8 @@ def cmd_build(args):
                     calibredb("remove", "--permanent", ",".join(old))
                     log(f"deleted {len(old)} old issue(s)")
                 state.update(last_issue=issue, last_success=date.isoformat(),
-                             last_result=f"ok: {plan['article_count']} articles, {len(warnings)} warning(s)",
+                             last_result="; ".join([f"ok: {plan['article_count']} articles, "
+                                                    f"{len(warnings)} warning(s)"] + crashes),
                              failed_feeds=[f["feed"] for f in plan["failed_feeds"]])
                 # Only a library build is remembered; a --no-library test build never is.
                 remember_printed(state, plan, date)

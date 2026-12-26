@@ -1,6 +1,6 @@
 # Week 13: finish Pocket News, then the server cleanup
 
-**Date:** 19 Dec 2026 · **Status:** in progress. A4 done: the WireGuard revoke fix (PR #13) is tested on the test VM and on production since 19 Dec. A5 and A6 (the Portainer socket gap and `portainer_stacks` in `--check`) are fixed (PR #15), tested on the test VM, and on production since 19 Dec. B1 (docs catch-up) merged (PR #16). B9 adds CI for the news code and the stacks (PR #17), no server change. B10 adds tests in `tests/` that CI runs, no server change. A7 (Pocket News small items, PR #19) is tested on the test VM, and on production since 20 Dec 08:50; its first morning build on 21 Dec passed. A8 releases `v2.3.0` and tags `week-13` (PR #20). B3 (apt `lock_timeout`) is tested on the test VM, including two runs from zero, and on production since 21 Dec. C1 (Pocket News: Financial and Technology refocused, Science removed) is tested on the test VM, and on production since 21 Dec (PR #22). C2 (Pocket News: summaries and links on Today's Reading, section pages as full-page divider pictures) is tested on the test VM, and on production since 21 Dec (PR #23); the first real issue with C1 and C2, 22 Dec, built with 28 articles and no failed feed. B12 (retries for the image pulls and Docker's GPG key) is tested on the test VM, including a run from zero, and on production since 22 Dec (PR #24). B13 (`site.yml` waits for the stacks and fails if one didn't deploy) is tested on the test VM, including a run from zero, and on production since 22 Dec (PR #25). B2 records Pi-hole's lists and allowed domains, and that Wazuh is dropped (docs only). B5 (`dhcp.multiDNS` in Git) is tested on the test VM, including a run from zero, and on production since 23 Dec (PR #27). B4 (Microsoft's 2023 UEFI certificate on the ThinkPad) is done on production, 23 Dec. B15 (Pi-hole `2026.12.0`, pinned by digest) is tested on the test VM, including a rollback and a run from zero; production follows with the merge.
+**Date:** 19 Dec 2026 · **Status:** in progress. A4 done: the WireGuard revoke fix (PR #13) is tested on the test VM and on production since 19 Dec. A5 and A6 (the Portainer socket gap and `portainer_stacks` in `--check`) are fixed (PR #15), tested on the test VM, and on production since 19 Dec. B1 (docs catch-up) merged (PR #16). B9 adds CI for the news code and the stacks (PR #17), no server change. B10 adds tests in `tests/` that CI runs, no server change. A7 (Pocket News small items, PR #19) is tested on the test VM, and on production since 20 Dec 08:50; its first morning build on 21 Dec passed. A8 releases `v2.3.0` and tags `week-13` (PR #20). B3 (apt `lock_timeout`) is tested on the test VM, including two runs from zero, and on production since 21 Dec. C1 (Pocket News: Financial and Technology refocused, Science removed) is tested on the test VM, and on production since 21 Dec (PR #22). C2 (Pocket News: summaries and links on Today's Reading, section pages as full-page divider pictures) is tested on the test VM, and on production since 21 Dec (PR #23); the first real issue with C1 and C2, 22 Dec, built with 28 articles and no failed feed. B12 (retries for the image pulls and Docker's GPG key) is tested on the test VM, including a run from zero, and on production since 22 Dec (PR #24). B13 (`site.yml` waits for the stacks and fails if one didn't deploy) is tested on the test VM, including a run from zero, and on production since 22 Dec (PR #25). B2 records Pi-hole's lists and allowed domains, and that Wazuh is dropped (docs only). B5 (`dhcp.multiDNS` in Git) is tested on the test VM, including a run from zero, and on production since 23 Dec (PR #27). B4 (Microsoft's 2023 UEFI certificate on the ThinkPad) is done on production, 23 Dec. B15 (Pi-hole `2026.12.0`, pinned by digest) is tested on the test VM, including a rollback and a run from zero, and on production since 23 Dec (PR #28). B14 (Pocket News keeps a finished paper when Calibre crashes) is tested on the test VM; production follows with the merge.
 
 Part A finishes Pocket News (Week 12's open items); part B is the rest of the server cleanup, one change per day, test VM first. Pocket News' own Week 13 items so far (issue No. 3, the date-first title, the X4 on CrossInk 2.0.0) are recorded in the [Week 12 build log](week-12.md).
 
@@ -747,7 +747,7 @@ Reported by me from production's logs and from the X4.
 
 ### Open item: B14, a Calibre crash throws away a finished pass
 
-In `stacks/news/app/build.py`, a crash of `ebook-convert` in pass 2 or 3 raises `RuntimeError` and discards the last good pass. Only a timeout keeps it. On 23 Dec pass 1 had already produced an EPUB, and only the 05:00 retry saved the paper. Idea: publish the last good pass after a crash too, and retry pass 1 once if it crashes. Not fixed in B5.
+In `stacks/news/app/build.py`, a crash of `ebook-convert` in pass 2 or 3 raises `RuntimeError` and discards the last good pass. Only a timeout keeps it. On 23 Dec pass 1 had already produced an EPUB, and only the 05:00 retry saved the paper. Idea: publish the last good pass after a crash too, and retry pass 1 once if it crashes. Not fixed in B5. **Fixed in [B14](#b14-keep-a-finished-paper-when-calibre-crashes), 26 Dec.**
 
 ## B5: Pi-hole's `dhcp.multiDNS` in Git
 
@@ -878,6 +878,18 @@ The VM started on `16-b13-tested`; at 12:00 its Git poll moved it to that day's 
 1. **A PR that changes only the image line back,** to `pihole/pihole:2026.11.0@sha256:66c798d79a95c2691f280329c3611dba1746117c61c9f331907ca35a06a52778`. Reverting the whole PR would remove the docs too.
 2. **If the volume is damaged:** restore `dns_pihole_data` from the backup made right before the merge ([restore.md](../runbooks/restore.md)).
 
+### B15 on production (23 Dec, 12:53)
+
+PR #28 merged as `6f76bd5`. As I reported it, 12:54 and 12:56.
+
+- **Before the merge:** backup `2026-12-23_1247`, pulled to WSL and tested with `gzip -t`. The new image was already on the server.
+- **Portainer's Git poll recreated `pihole` at 12:53:30:** 2026.12.0 with the pinned digest, healthy; Core 6.7, Web 6.6.2, FTL 6.9.1.
+- **Before and after:** only the creation time, the image, the versions and the query counts differ. DHCP is on, and its range, router and `dns-server` lines are unchanged, as are the 5 reservations (same hash), the 6 lists and the 7 allow/deny entries. Portainer still uses 192.168.77.1 for DNS.
+- **DNS** answers, and doubleclick.net is blocked.
+- **A real client:** `ipconfig /renew` on the Windows desktop finished without an error (192.168.77.228).
+- **Web interface:** login works, and the footer shows the new versions.
+- Six containers up; `news`, `pihole` and `wireguard` healthy.
+
 ### Open item from B15
 
 - **Sunday 27 Dec, after 05:00:** check that production's first weekly gravity run as `pihole` worked. It starts between 03:00 and 05:00, at a minute picked when the container is created. Read-only:
@@ -887,3 +899,86 @@ The VM started on `16-b13-tested`; at 12:00 its Git poll moved it to that day's 
   Good: the log belongs to `pihole`, is from that morning, and ends with "Done". For the enabled lists, status 1 (updated) or 2 (unchanged) is fine; 3 or 4 means the download failed.
 - **Until then, keep the 2026.11.0 image on the server.** Don't prune images.
 
+## The paper on 26 Dec
+
+Reported by me from production's logs, 10:02. A short holiday paper; that's fine with me.
+
+- **The build:** `done: 2026-12-26 Saturday, 15 articles, 1 failed feed(s), 15 skipped`. No Calibre crash. Homelab status, 04:20:04: all OK.
+- **All three passes were used.** HTTP 403 pages: The Hill refused one on each pass, Kotaku one on passes 1 and 2.
+- **Politics** was printed with 1 left, 0 center and 1 right, with the note under it.
+- **Why so few,** worked out from the code: Politics was picked at 1 per group in every pass, so the left or the right group had only one fresh story. Christian Science Monitor's feed had nothing newer than 23 Dec when it was read later that day, which left The Hill as the only Center source.
+- **The failed feed:** Help Net Security, an HTTP 301 loop. The three log lines are one attempt, remembered for all three passes.
+- **No change (my decision):** a third Center source and a second try for a failed feed were proposed as B16, and dropped. Short papers on quiet days are fine.
+- **Not reported:** how it looked on the X4, and the papers of 24 and 25 Dec.
+
+## B14: keep a finished paper when Calibre crashes
+
+Branch `fix-calibre-crash-keeps-paper`, 26 Dec. Only `stacks/news/app/build.py` changes on the server. It fixes [what happened on 23 Dec](#open-item-b14-a-calibre-crash-throws-away-a-finished-pass).
+
+### What changed
+
+- **`CalibreError`,** a new exception that only `run_calibre` raises: `ebook-convert` was killed by a signal, ended with an error, or left no EPUB. Only this one is caught, so a bug in our own code still stops the build.
+- **A crash in pass 2 or 3** publishes the last good pass without its missing articles, and Politics is balanced again. This is the path a timeout already took. There is no second try here, so the missing articles aren't replaced.
+- **A crash in pass 1** gets one more try with the same articles, if at least `MIN_PASS` (2 min) is left before the passes must end. It doesn't use up pass 2 or 3. If it fails too, the build fails and the 05:00 retry runs, as before.
+- **The crashed pass's folder is deleted at once,** in every pass, because the container's `/tmp` is only 512 MB. The last good pass's folder isn't touched.
+- **A full disk:** if it fills up while `ebook-convert` runs, that probably ends as an ordinary error and counts as Calibre failing. Calibre's own words are in the log.
+- **Unchanged:** the time limits, `scheduler.py`, `paper.yaml`, and a timeout in the first try of pass 1, which still fails the build.
+
+What made Calibre crash on 23 Dec is still unknown.
+
+### How a crash shows up (option A, approved)
+
+| Option | What it adds | Why (not) |
+|---|---|---|
+| **A** | A log line and `last_result` in `state.json` | **Chosen.** The paper still arrives, and there's nothing to do that morning |
+| B | A line on the next morning's My Day | A new `state.json` field and layout, for day-old news |
+| C | A note on the same morning's Today's Reading | One more thing in the book to test on the X4 |
+
+Every line about a crash has `pass N:` in it, Calibre's error output included, so the [runbook's](../runbooks/pocket-news.md#reading-the-build-log) `pass [0-9]` finds it:
+
+```
+WARNING: pass 2: Calibre crashed (SIGABRT)
+pass 2: ebook-convert: munmap_chunk(): invalid pointer
+pass 2: publishing pass 1 without its missing article(s)
+```
+
+### Tests in the repo
+
+`tests/test_build_crash.py` (new, 14 tests) runs the real `cmd_build` with a fake `ebook-convert` that really dies with SIGABRT. All 158 tests pass in a scratch venv with PyPI's lxml and Pillow.
+
+- **Red check:** with `main`'s `build.py`, 11 of the 14 fail: nine builds, and the two tests of `CalibreError` itself, which doesn't exist there. The other three pass because `main` already did the right thing: a normal morning, a timeout in pass 2, and another error in pass 2.
+- **Sabotage check:** five deliberate mistakes in the new code were all caught: the crashed folder kept, every pass folder deleted, the time limit ignored, every error caught, and Calibre's error output not logged.
+
+### On the test VM (26 Dec, about 10:15 EST)
+
+A throwaway image `pocket-news-test:news-b14` from the branch's commit `b730ace`, and one container per run with the stack's settings (read-only root, 512 MB tmpfs `/tmp`, `cap_drop: ALL`, `no-new-privileges`, the status folder read-only). Each had its own library, content server and copy of `state.json` in `/tmp/pn-test-b14`. A wrapper killed the real `ebook-convert` with SIGABRT after 6 s.
+
+| | Run 1: crash in pass 1 | Run 2: crash in pass 2 |
+|---|---|---|
+| Exit code | 0 | 0 |
+| `ebook-convert` calls | 4: the crash, the second try, passes 2 and 3 | 2: pass 1 and the crash. No pass 3 |
+| `done:` | 20 articles, 0 failed feeds | 19 articles, 1 failed feed (Help Net Security) |
+| `last_result` | `ok: 20 articles, 1 warning(s); Calibre crashed in pass 1 (SIGABRT), second try worked` | `ok: 19 articles, 1 warning(s); Calibre crashed in pass 2 (SIGABRT), published pass 1` |
+| `verify` | OK for the X4, 1 warning | OK for the X4, 1 warning |
+
+- **Run 2 published pass 1:** 23 articles planned, 19 downloaded, and the same 19 in the published book. One of the four missing was lost on purpose, so that there would be a pass 2.
+- **Run 2's folders:** `pass2` was gone 0.3 s before the finishing steps first changed the book. Until then, pass 1's EPUB had the same checksum as before the crash.
+- **Nothing was left behind** in either run: no process of the killed `ebook-convert`, and none of its files in `/tmp`. Calibre's own helper process was gone too.
+- **The Hill refused nine pages in run 1** (HTTP 403), three on each pass, and five in run 2. Kotaku refused one page in each run. The crashed first try of run 1 isn't counted; it was refused some of the same pages.
+- **Politics had no Center story** in either run (3/0/3, printed with the note; that's the one warning). So the trimming after a crash is shown only by the tests in the repo.
+- **The real `news` container wasn't touched:** same `StartedAt`, restart count, image, `state.json` and library before and after each run. Shortly before run 1 Portainer had recreated `pihole` and `news`, most likely its Git poll catching up with `main` after the VM started.
+
+A run from zero and a `changed=0` run don't apply: no role changed.
+
+### Docs
+
+[ADR 0010](../adr/0010-pocket-news.md) (amended: what happens when Calibre crashes), the [runbook](../runbooks/pocket-news.md) (the new log lines, `last_result`, what fails a build) and [`tests/README.md`](../../tests/README.md).
+
+### Rollback
+
+Revert the PR. `state.json` keeps its format.
+
+### Open items
+
+- **The first real build with it** is the morning after the merge. A real crash is rare, so the tests are the proof.
+- **Still open from B15:** the gravity check on Sunday 27 Dec, after 05:00 ([command](#open-item-from-b15)).
